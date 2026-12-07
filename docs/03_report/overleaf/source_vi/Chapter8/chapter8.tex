@@ -44,7 +44,7 @@ tốt nhất trước đây (EM 25,48). Trên ViVQA, QLoRA nâng EM từ 22,09 l
   \item[RQ2.] \textit{QLoRA cải thiện bao nhiêu khi không dùng full fine-tuning?}
   QLoRA tăng EM thêm 21,1 điểm trên ViTextVQA và 54,6 điểm trên ViVQA (mô hình
   chính thức C3), chỉ với 0,196\% tham số, một GPU L4, tối đa 12,75 giờ huấn luyện
-  và VRAM đỉnh dưới 8,4~GB. Mức tăng chủ yếu đến từ việc học đúng định dạng đáp án
+  và VRAM đỉnh khi huấn luyện dưới 8,4~GB. Mức tăng chủ yếu đến từ việc học đúng định dạng đáp án
   và không do rò rỉ ảnh: trên tập test sạch, mức tăng vẫn là 44,1 điểm (H1 được
   ủng hộ).
 
@@ -117,7 +117,9 @@ Các giới hạn chính đã được phân tích ở mục~\ref{sec:dis-validi
 chỉ chạy một seed; EM quá khắt khe với câu trả lời đúng ý nhưng khác cách viết;
 chất lượng OCR tiếng Việt cho chữ cảnh là nút thắt; ngưỡng ANLS của H2 chưa đạt;
 F1 trên POPE-vi che mất tỉ lệ báo sai; so sánh với kết quả công bố phụ thuộc cách
-chuẩn hóa đáp án của bài báo; và lần rà soát thủ công cuối chỉ có một người gán.
+chuẩn hóa đáp án của bài báo; và lần rà soát thủ công cuối chỉ có một người gán. Ngoài ra,
+các mô hình đối chứng mới chỉ gồm họ Qwen và các kết quả đã công bố
+(Bảng~\ref{tab:res-compare}), và phần kiểm tra thực tế mới chỉ gồm 20 ảnh do nhóm tự chụp.
 
 %********************************** Mục 8.5 ************************************
 \section{Hướng phát triển}
@@ -139,7 +141,8 @@ chuẩn hóa đáp án của bài báo; và lần rà soát thủ công cuối c
   \item \textbf{Hiệu chỉnh độ tin cậy} (ví dụ temperature scaling) để prototype có
   thể hiện xác suất thay cho mức.
   \item \textbf{Thêm seed cho mô hình chính} và thử các mô hình nền mới hơn dưới
-  cùng giao thức đánh giá.
+  cùng giao thức đánh giá, kể cả các họ mô hình khác làm mô hình đối chứng.
+  \item \textbf{Thử thực tế quy mô lớn hơn} với ảnh và câu hỏi do người dùng ngoài nhóm cung cấp.
 \end{enumerate}
 
 Kết quả của khóa luận cho thấy một nhóm có tài nguyên hạn chế vẫn có thể thích

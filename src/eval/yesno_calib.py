@@ -1,28 +1,28 @@
 """
-yesno_calib.py — W13 bước 1–2: chẩn đoán + sửa thiên lệch "có" của adapter dùng chung SH bằng NGƯỠNG lúc suy luận.
+yesno_calib.py — W13 steps 1–2: diagnose + fix the "yes" bias of the shared adapter SH with an inference-time THRESHOLD.
 
-Vấn đề (W12, POPE-vi): SH (adapter của prototype) trả lời "có" ở 77–89% câu, ΔF1 so với B1-ocr −5,7 đến −9,4
--> hỏi "Trong ảnh có X không?" thì gần như luôn "có". Train lại tốn ≈ 7 h L4; trước đó cần biết: thiên lệch là
-"lệch ngưỡng" (điểm "có" vẫn xếp đúng thứ tự, chỉ bị đẩy lên -> dời ngưỡng là sửa được) hay "mất khả năng phân biệt"
-(điểm "có" không còn tách câu có-thật / không-có -> phải train lại).
+Problem (W12, POPE-vi): SH (the prototype's adapter) answers "có" (yes) on 77–89% of questions, ΔF1 vs B1-ocr −5.7 to −9.4
+-> asked "Trong ảnh có X không?" (Is there an X in the image?) it almost always says "có". Retraining costs ≈ 7 h on an L4; first we must know whether the bias is
+a "threshold shift" (the "yes" score still ranks correctly, it is only pushed up -> moving the threshold fixes it) or a "loss of discrimination"
+(the "yes" score no longer separates present / absent questions -> retraining is required).
 
-Cách đo v3 (`first-token-max-reppen-v3`; v1 KHÔNG HỢP LỆ, v2 dừng ở smoke test — xem docs/W13/README.md):
-    MỘT forward 1 hàng (= bước prefill của model.generate), áp ĐÚNG repetition penalty mà generate() áp
-    (đọc từ model.generation_config, Qwen2.5-VL-3B-Instruct: 1.05), log-softmax -> log p của TOKEN ĐẦU:
-        s_yes = max log p(t) | t ∈ token đầu của {có, Có, yes, Yes} = {có, C, yes, Yes}
-        s_no  = max log p(t) | t ∈ token đầu của {không, Không, no, No} = {kh, Không, no, No}
-    margin m = s_yes − s_no;  quyết định "có" ⇔ m > τ.  τ = 0 ⇔ đúng phép so của greedy ở bước đầu
-    (lấy MAX như greedy, không cộng dồn; kiểm hợp lệ: trùng greedy W12 >= 98%). Ghi kèm margin_raw (không penalty).
-Luật ghi trước: docs/W13/README.md (R-YB). τ chọn CHỈ trên tập calibration (ảnh khác POPE-vi), áp lên POPE-vi.
+Measurement v3 (`first-token-max-reppen-v3`; v1 is INVALID, v2 stopped at the smoke test — see docs/W13/README.md):
+    ONE 1-row forward pass (= the prefill step of model.generate), applying EXACTLY the repetition penalty that generate() applies
+    (read from model.generation_config, Qwen2.5-VL-3B-Instruct: 1.05), log-softmax -> log p of the FIRST TOKEN:
+        s_yes = max log p(t) | t ∈ first token of {có, Có, yes, Yes} = {có, C, yes, Yes}
+        s_no  = max log p(t) | t ∈ first token of {không, Không, no, No} = {kh, Không, no, No}
+    margin m = s_yes − s_no;  decision "có" ⇔ m > τ.  τ = 0 ⇔ exactly the greedy comparison at the first step
+    (MAX as in greedy, no summation; validity check: agreement with W12 greedy >= 98%). margin_raw (no penalty) is logged too.
+Pre-registered rule: docs/W13/README.md (R-YB). τ is chosen ONLY on the calibration set (images disjoint from POPE-vi), then applied to POPE-vi.
 
-Năm việc:
-  --build     Sinh tập calibration + POPE-vi mẫu câu 2 (giữ nguyên từ v1; file đã sinh thì KHÔNG sinh lại).
-  --score     (GPU) chấm một cấu hình × một file câu hỏi; theo lô, resume, chữ ký run.
-  --agree     Kiểm nhanh: quyết định τ = 0 của một run trùng greedy W12 bao nhiêu % (dùng cho smoke test).
-  --analyze   Kiểm hợp lệ, AUC, chọn τ trên calibration, áp lên POPE-vi, phán quyết R-YB -> yesno_calib_summary.json + .md
-  --selftest  Kiểm thử offline (không GPU, không mạng; phần toán dùng torch CPU nếu có).
+Five actions:
+  --build     Generate the calibration set + POPE-vi question template 2 (unchanged from v1; files already generated are NOT regenerated).
+  --score     (GPU) score one configuration × one question file; batched, resumable, run signature.
+  --agree     Quick check: % agreement of a run's τ = 0 decisions with W12 greedy (used for the smoke test).
+  --analyze   Validity check, AUC, choose τ on calibration, apply to POPE-vi, R-YB verdict -> yesno_calib_summary.json + .md
+  --selftest  Offline test (no GPU, no network; the maths uses CPU torch if available).
 
-Chạy:
+Run:
     python -m src.eval.yesno_calib --score --data_file <file> --run_name <run> [--adapter <dir>] --mode ocr \
         --ocr_backend paddledet_vietocr --ocr_template v1 --ocr_max_chars 600 --ocr_min_conf 0 [--limit 300]
     python -m src.eval.yesno_calib --agree --run_dir <exp>/<run> --greedy_dir <exp>/<run greedy W12>
@@ -54,32 +54,32 @@ from src.eval.pope_vi import (OBJECTS_FILE, QUESTION_TEMPLATE, SETTINGS, MARGIN_
                               load_objects, metrics_of, parse_yes_no, per_image_counts)
 
 # --------------------------------------------------------------------------- #
-# Hằng số (ghi trước — đổi bất kỳ giá trị nào = luật khác, phải ghi lại README W13)
+# Constants (pre-registered — changing any value = a different rule, must be recorded in the W13 README)
 # --------------------------------------------------------------------------- #
-BUILD_VERSION = "yesno-calib-build-v1"            # bộ câu hỏi giữ nguyên từ v1
+BUILD_VERSION = "yesno-calib-build-v1"            # question set unchanged from v1
 SCORING_VERSION = "first-token-max-reppen-v3"
 CALIB_MAX_IMAGES = 600
 CALIB_MIN_CLASSES = 1
 N_POS = 3
 N_NEG = 3
 TEMPLATE2 = "Có {obj} trong ảnh không?"
-# từ v2: bỏ dạng VIẾT HOA TOÀN BỘ (CÓ, KHÔNG) — không run greedy W12 nào sinh ra
+# from v2: drop the ALL-CAPS forms (CÓ, KHÔNG) — no greedy W12 run produced them
 YES_WORDS = ("có", "Có", "yes", "Yes")
 NO_WORDS = ("không", "Không", "no", "No")
 TAU_MIN, TAU_MAX, TAU_STEP = -15.0, 15.0, 0.05
-AGREE_MIN = 0.98              # kiểm hợp lệ: quyết định ở τ = 0 trùng greedy W12 >= 98% (SH, B1-ocr) — giữ nguyên v1
-MAX_YES_RATIO = 0.60          # R-YB: yes-ratio sau khi sửa <= 60% ở cả 3 cách chọn — giữ nguyên v1
+AGREE_MIN = 0.98              # validity check: the decision at τ = 0 matches greedy W12 >= 98% (SH, B1-ocr) — keep v1
+MAX_YES_RATIO = 0.60          # R-YB: yes-ratio after the fix <= 60% under all 3 selection methods — keep v1
 CONFIGS = ("SH", "B1_ocr", "B3full")
 QSETS = ("calib", "popevi", "popevi_t2")
 QFILES = {"calib": "yesno_calib_v1.json", "popevi_t2": "pope_vi_questions_t2_v1.json"}   # popevi = file W12
 RUN_TAG = {"SH": "sh_qlora_ocr_vietocr_v1_r16_shared", "B1_ocr": "b1_ocr_vietocr_v1_qwen25vl",
            "B3full": "b3full_qlora_ocr_vietocr_v1_r16"}
-# Thứ tự chạy: 3 run BẮT BUỘC cho luật trước (dừng sau đó vẫn phán quyết được), rồi các run chỉ mô tả
+# Run order: the 3 runs REQUIRED by the rule first (a verdict is possible even if we stop afterwards), then the descriptive runs
 REQUIRED_RUNS = (("SH", "calib"), ("SH", "popevi"), ("B1_ocr", "popevi"))
 OPTIONAL_RUNS = (("SH", "popevi_t2"), ("B1_ocr", "calib"), ("B1_ocr", "popevi_t2"),
                  ("B3full", "calib"), ("B3full", "popevi"), ("B3full", "popevi_t2"))
 RUN_ORDER = REQUIRED_RUNS + OPTIONAL_RUNS
-# Run greedy W12 trên POPE-vi (cùng file câu hỏi) -> mốc so sánh + kiểm hợp lệ
+# Greedy W12 run on POPE-vi (same question file) -> reference + validity check
 GREEDY_W12 = {
     "B1_ocr": "W12_POPE_b1_ocr_vietocr_v1_qwen25vl_popevi_v1_bf16_L4_seed42",
     "B3full": "W12_POPE_b3full_qlora_ocr_vietocr_v1_r16_popevi_v1_bf16_L4_seed42",
@@ -89,7 +89,7 @@ VERDICTS = ("ĐẠT", "KHÔNG ĐẠT", "KHÔNG HỢP LỆ")
 
 
 def logit_run_name(label: str, qset: str) -> str:
-    # v3 dùng tiền tố YN3 -> không đụng thư mục run v1 (W13_YN_*) / smoke v2 (W13_YN2_*), giữ làm hồ sơ
+    # v3 uses the YN3 prefix -> does not touch the v1 run folders (W13_YN_*) / smoke v2 (W13_YN2_*), kept as records
     return f"W13_YN3_{RUN_TAG[label]}_{qset}_bf16_L4_seed42"
 
 
@@ -120,17 +120,17 @@ def _write_json(path: str, obj: Any, indent: Optional[int] = 2) -> None:
 
 
 # =============================================================================
-# 1) Sinh câu hỏi: calibration + POPE-vi mẫu câu 2
+# 1) Generate questions: calibration + POPE-vi template 2
 # =============================================================================
 def build_calib(vivqa_dir: str, coco_ann_dir: str, pope_file: str, objects_path: str = OBJECTS_FILE,
                 max_images: int = CALIB_MAX_IMAGES, seed: int = SEED) -> Dict[str, Any]:
-    """Tập calibration: cùng khuôn POPE-vi, nhưng trên ảnh ViVQA test chưa thấy lúc train và KHÔNG thuộc POPE-vi.
-    Ảnh có ít hơn 3 lớp vẫn dùng: số câu "có" = số câu "không" mỗi cách chọn = min(3, số lớp)."""
+    """Calibration set: same template as POPE-vi, but on ViVQA test images unseen in training and NOT part of POPE-vi.
+    Images with fewer than 3 classes are still used: number of "yes" questions = number of "no" questions per sampling scheme = min(3, number of classes)."""
     objs = load_objects(objects_path)
     vi, group_of = objs["objects"], objs["group_of"]
     used = [s for s in ("train", "val", "test") if os.path.exists(os.path.join(vivqa_dir, f"{s}.json"))]
     if "train" not in used or "test" not in used:
-        raise FileNotFoundError(f"{vivqa_dir} thiếu train.json / test.json")
+        raise FileNotFoundError(f"{vivqa_dir} is missing train.json / test.json")
     recs = {s: _load_json(os.path.join(vivqa_dir, f"{s}.json")) for s in used}
     seen_ids = {r["img_id"] for s in used if s != "test" for r in recs[s]}
     test_imgs: Dict[int, str] = {}
@@ -145,11 +145,11 @@ def build_calib(vivqa_dir: str, coco_ann_dir: str, pope_file: str, objects_path:
     classes = load_coco_classes(coco_ann_dir, needed)
     unknown = {c for v in classes.values() for c in v} - set(vi)
     if unknown:
-        raise ValueError(f"lớp COCO không có trong từ điển: {sorted(unknown)}")
+        raise ValueError(f"COCO classes missing from the dictionary: {sorted(unknown)}")
     pool = {i: sorted(classes[(coco_split_of(f), i)]) for i, f in cand.items()
             if len(classes[(coco_split_of(f), i)]) >= CALIB_MIN_CLASSES}
     if not pool:
-        raise ValueError("pool calibration rỗng")
+        raise ValueError("empty calibration pool")
 
     freq = Counter(c for cs in pool.values() for c in cs)
     cooc: Dict[str, Counter] = defaultdict(Counter)
@@ -173,7 +173,7 @@ def build_calib(vivqa_dir: str, coco_ann_dir: str, pope_file: str, objects_path:
                          "question_type": "pope_yes" if label == "yes" else "pope_no",
                          "coco_class": cls, "label": label, "settings": []}
         if rows[key]["label"] != label:
-            raise AssertionError(f"{key}: một cặp vừa là câu có vừa là câu không")
+            raise AssertionError(f"{key}: a pair is both a yes question and a no question")
         rows[key]["settings"].append(setting)
 
     for img_id in chosen:
@@ -212,7 +212,7 @@ def build_calib(vivqa_dir: str, coco_ann_dir: str, pope_file: str, objects_path:
 
 
 def build_template2(pope_file: str, objects_path: str = OBJECTS_FILE) -> Dict[str, Any]:
-    """POPE-vi y hệt (cùng ảnh, cùng lớp, cùng question_id), chỉ đổi câu hỏi sang mẫu 2 (không chỉ dẫn trả lời)."""
+    """Identical POPE-vi (same images, same classes, same question_id), only the questions switched to template 2 (no answer instruction)."""
     vi = load_objects(objects_path)["objects"]
     src = _load_json(pope_file)
     data = [{**q, "question": TEMPLATE2.format(obj=vi[q["coco_class"]]), "template": "t2"} for q in src["data"]]
@@ -222,29 +222,29 @@ def build_template2(pope_file: str, objects_path: str = OBJECTS_FILE) -> Dict[st
 
 
 # =============================================================================
-# 2) Chấm v3: MỘT forward 1 hàng (= prefill của generate) + repetition penalty như generate() + so token đầu
+# 2) Scoring v3: ONE single-row forward pass (= the prefill of generate) + repetition penalty as in generate() + compare the first token
 # =============================================================================
 def candidate_tokens(tokenizer) -> Dict[str, Any]:
-    """Token ĐẦU của các từ ứng viên — đúng thứ greedy so ở bước sinh đầu tiên.
-    "không" = kh + ông, "Có" = C + ó: dùng kh / C (smoke v2: P(ông | kh) trung vị 0,984, thấp nhất 0,893).
-    Hai phía không được chung token đầu (nếu chung thì không tách được quyết định ở bước đầu)."""
+    """FIRST token of the candidate words — exactly what greedy compares at the first generation step.
+    "không" = kh + ông, "Có" = C + ó: use kh / C (smoke v2: P(ông | kh) median 0.984, minimum 0.893).
+    The two sides must not share a first token (otherwise the decision cannot be separated at the first step)."""
     cands: Dict[str, Dict[str, List[int]]] = {"yes": {}, "no": {}}
     for side, words in (("yes", YES_WORDS), ("no", NO_WORDS)):
         for w in words:
             ids = [int(t) for t in tokenizer.encode(w, add_special_tokens=False)]
             if not ids:
-                raise ValueError(f"từ '{w}' mã hoá rỗng")
+                raise ValueError(f"word '{w}' encodes to nothing")
             cands[side][w] = ids
     first = {s: {w: ids[0] for w, ids in cands[s].items()} for s in cands}
     if set(first["yes"].values()) & set(first["no"].values()):
-        raise ValueError(f"hai phía chung token đầu: {first}")
+        raise ValueError(f"the two sides share a first token: {first}")
     return {"cands": cands, "first": first,
             "first_ids": sorted(set(first["yes"].values()) | set(first["no"].values()))}
 
 
 def apply_repetition_penalty(logits, seen_ids: Sequence[int], penalty: float):
-    """Đúng RepetitionPenaltyLogitsProcessor của transformers: token đã có trong input -> logit > 0 chia penalty,
-    logit < 0 nhân penalty. Trả tensor mới (không sửa tại chỗ)."""
+    """Exactly transformers' RepetitionPenaltyLogitsProcessor: tokens already in the input -> logit > 0 is divided by the penalty,
+    logit < 0 is multiplied by the penalty. Returns a new tensor (not modified in place)."""
     import torch
     out = logits.clone()
     if penalty is None or penalty == 1.0 or not len(seen_ids):
@@ -257,9 +257,9 @@ def apply_repetition_penalty(logits, seen_ids: Sequence[int], penalty: float):
 
 def score_from_logits(first_logits, prompt_ids: Sequence[int], tokens: Dict[str, Any],
                       penalty: float) -> Dict[str, Any]:
-    """Phần toán thuần (kiểm offline được). first_logits: [V] logit bước sinh đầu (sau prompt).
-    margin = max log p(token đầu phía có) − max log p(token đầu phía không), sau penalty như generate()
-    -> margin > 0 ⇔ trong các token ứng viên, greedy xếp một token phía "có" cao nhất."""
+    """Pure maths part (testable offline). first_logits: [V] logits of the first generation step (after the prompt).
+    margin = max log p(first token on the yes side) − max log p(first token on the no side), after the penalty as in generate()
+    -> margin > 0 ⇔ among the candidate tokens, greedy ranks a "yes"-side token highest."""
     import torch
     res: Dict[str, Any] = {}
     for tag, pen in (("", penalty), ("_raw", 1.0)):
@@ -275,17 +275,17 @@ def score_from_logits(first_logits, prompt_ids: Sequence[int], tokens: Dict[str,
 
 
 def forward_first(model, inputs) -> Any:
-    """Logit bước sinh đầu: đúng cách gọi của v1 (đã chạy trơn 9 run trên L4) — 1 hàng, mọi khoá processor."""
+    """First-step logits: exactly the v1 call pattern (ran cleanly for 9 runs on an L4) — 1 row, every processor key."""
     try:
         lg = model(**inputs, logits_to_keep=1).logits
-    except TypeError:                                         # bản transformers không có logits_to_keep
+    except TypeError:                                         # transformers versions without logits_to_keep
         lg = model(**inputs).logits
     return lg[0, -1]
 
 
 def score_sample(model, processor, image_path: str, prompt_text: str, tokens: Dict[str, Any],
                  penalty: float) -> Dict[str, Any]:
-    """Cùng input như generate_answer (src/eval/run_eval.py)."""
+    """Same input as generate_answer (src/eval/run_eval.py)."""
     import torch
     from PIL import Image
     from qwen_vl_utils import process_vision_info
@@ -302,14 +302,14 @@ def score_sample(model, processor, image_path: str, prompt_text: str, tokens: Di
 
 
 def generation_penalty(model) -> Tuple[float, Dict[str, Any]]:
-    """repetition_penalty mà model.generate(do_sample=False) sẽ áp + các khoá generation_config liên quan (ghi meta)."""
+    """repetition_penalty that model.generate(do_sample=False) will apply + the related generation_config keys (written to meta)."""
     gc = getattr(model, "generation_config", None)
     keys = ("repetition_penalty", "do_sample", "temperature", "top_k", "top_p", "no_repeat_ngram_size",
             "encoder_repetition_penalty", "bad_words_ids", "sequence_bias")
     info = {k: getattr(gc, k, None) for k in keys} if gc is not None else {}
     for k in ("no_repeat_ngram_size", "encoder_repetition_penalty", "bad_words_ids", "sequence_bias"):
         if info.get(k) not in (None, 0, 1.0):
-            raise ValueError(f"generation_config.{k}={info[k]} -> generate() có thêm bộ xử lý logit chưa mô phỏng")
+            raise ValueError(f"generation_config.{k}={info[k]} -> generate() has an extra logit processor that is not emulated")
     p = info.get("repetition_penalty") or 1.0
     return float(p), info
 
@@ -327,7 +327,7 @@ def logit_signature(cfg: Dict[str, Any], data_sha256: str, limit: Optional[int],
 def score_chunks(samples: List[Dict[str, Any]], prompting: Dict[str, Any], out_dir: str, chunk: int,
                  model, processor, tokens: Dict[str, Any], penalty: float, score_fn: Callable = score_sample,
                  gpu_name: str = "unknown") -> int:
-    """Chấm theo lô, ghi lô ngay khi xong; lô đã có thì kiểm id rồi bỏ qua."""
+    """Score batch by batch, writing each batch as soon as it is done; an existing batch has its ids checked, then is skipped."""
     from src.prompting.builder import prompt_for_sample
     cdir = os.path.join(out_dir, "chunks")
     os.makedirs(cdir, exist_ok=True)
@@ -338,18 +338,18 @@ def score_chunks(samples: List[Dict[str, Any]], prompting: Dict[str, Any], out_d
         path = os.path.join(cdir, f"chunk_{k:02d}.json")
         if os.path.exists(path):
             if [r["question_id"] for r in _load_json(path)["records"]] != ids:
-                raise ValueError(f"{path} không khớp dữ liệu hiện tại -> dùng run_name mới")
-            _log(f"[lô {k + 1}/{n}] đã có -> bỏ qua")
+                raise ValueError(f"{path} does not match the current data -> use a new run_name")
+            _log(f"[batch {k + 1}/{n}] already present -> skipped")
             continue
         t0, recs = time.time(), []
         for j, s in enumerate(part):
             r = score_fn(model, processor, s["image_path"], prompt_for_sample(s, prompting), tokens, penalty)
             recs.append({"question_id": s["question_id"], **r})
             if (j + 1) % 100 == 0:
-                _log(f"   {j + 1}/{len(part)} | {(time.time() - t0) / (j + 1):.3f} s/câu")
+                _log(f"   {j + 1}/{len(part)} | {(time.time() - t0) / (j + 1):.3f} s/question")
         dt = time.time() - t0
         _write_json(path, {"records": recs, "time_sec": round(dt, 2), "gpu": gpu_name}, indent=None)
-        _log(f"[lô {k + 1}/{n}] xong {len(part)} câu | {dt:.0f}s")
+        _log(f"[batch {k + 1}/{n}] done {len(part)} questions | {dt:.0f}s")
     return n
 
 
@@ -369,19 +369,19 @@ def score_run(data_file: str, run_name: str, drive_root: str, out_root: Optional
     cfg["run"]["name"] = run_name
     use_ocr = cfg["prompting"]["mode"] in OCR_MODES
     if use_ocr and not (ocr_backend or ocr_cache):
-        raise ValueError("--mode ocr cần --ocr_backend hoặc --ocr_cache")
+        raise ValueError("--mode ocr requires --ocr_backend or --ocr_cache")
     image_dir = image_dir or prepare_images("vivqa", drive_root)
     samples = load_vivqa(data_file, image_dir=image_dir, max_samples=limit)
     missing = [s["image_path"] for s in samples if not os.path.exists(s["image_path"])]
     if missing:
-        raise FileNotFoundError(f"{len(missing)} ảnh thiếu, vd {missing[0]}")
+        raise FileNotFoundError(f"{len(missing)} images missing, e.g. {missing[0]}")
     ocr_stats = None
     if use_ocr:
         ocr_path = ocr_cache or default_cache_path(drive_root, "vivqa", ocr_backend)
         ocr_stats = setup_ocr_prompting(cfg, samples, ocr_path, template=ocr_template,
                                         max_chars=ocr_max_chars, min_conf=ocr_min_conf)
     ad_info = {"path": adapter, **adapter_fingerprint(adapter)} if adapter else None
-    _log(f"== {run_name} | {len(samples)} câu | mode={cfg['prompting']['mode']} | adapter={'có' if adapter else 'không'}")
+    _log(f"== {run_name} | {len(samples)} questions | mode={cfg['prompting']['mode']} | adapter={'yes' if adapter else 'no'}")
     real = model is None
     gen_info: Dict[str, Any] = {}
     if real:
@@ -392,10 +392,10 @@ def score_run(data_file: str, run_name: str, drive_root: str, out_root: Optional
         model.eval()
         penalty, gen_info = generation_penalty(model)
     if penalty is None:
-        raise ValueError("cần penalty (model thật tự đọc từ generation_config)")
+        raise ValueError("a penalty is required (the real model reads it from generation_config itself)")
     tokenizer = processor.tokenizer if hasattr(processor, "tokenizer") else processor
     tokens = candidate_tokens(tokenizer)
-    _log(f"   ứng viên: {tokens['cands']} | token đầu: {tokens['first']} | repetition_penalty (như generate) = {penalty}")
+    _log(f"   candidates: {tokens['cands']} | first tokens: {tokens['first']} | repetition_penalty (as in generate) = {penalty}")
     data_sha = _sha256(data_file)
     check_or_write_signature(out_dir, logit_signature(cfg, data_sha, limit, chunk, ad_info, tokens, penalty))
     gpu = "cpu"
@@ -412,7 +412,7 @@ def score_run(data_file: str, run_name: str, drive_root: str, out_root: Optional
         tsec += d["time_sec"]
         gpus.add(d["gpu"])
     if [r["question_id"] for r in recs] != [s["question_id"] for s in samples]:
-        raise ValueError("bản gộp không khớp danh sách câu")
+        raise ValueError("the merged result does not match the question list")
     names: Dict[int, str] = {}
     for r in recs:
         if r["top1_id"] not in names:
@@ -436,12 +436,12 @@ def score_run(data_file: str, run_name: str, drive_root: str, out_root: Optional
             meta["peak_vram_gb"] = round(torch.cuda.max_memory_allocated() / 1e9, 2)
     _write_json(os.path.join(out_dir, "logits.json"), recs, indent=None)
     _write_json(os.path.join(out_dir, "meta.json"), meta)
-    _log(f"== xong {len(recs)} câu | {meta['sec_per_sample']} s/câu | {tsec / 60:.1f} phút -> {out_dir}")
+    _log(f"== done {len(recs)} questions | {meta['sec_per_sample']} s/question | {tsec / 60:.1f} min -> {out_dir}")
     return {"meta": meta, "records": recs}
 
 
 # =============================================================================
-# 3) Phân tích + phán quyết R-YB
+# 3) Analysis + R-YB verdict
 # =============================================================================
 def tau_grid() -> List[float]:
     n = int(round((TAU_MAX - TAU_MIN) / TAU_STEP))
@@ -461,7 +461,7 @@ def balanced_accuracy(labels: Sequence[str], margins: Sequence[float], tau: floa
 
 
 def select_tau(labels: Sequence[str], margins: Sequence[float]) -> Dict[str, Any]:
-    """τ* = argmax balanced accuracy trên calibration (mỗi câu duy nhất tính 1 lần); hoà -> |τ| nhỏ nhất, rồi τ nhỏ hơn."""
+    """τ* = argmax balanced accuracy on calibration (each unique question counted once); ties -> smallest |τ|, then the smaller τ."""
     best = None
     for t in tau_grid():
         ba = balanced_accuracy(labels, margins, t)
@@ -472,7 +472,7 @@ def select_tau(labels: Sequence[str], margins: Sequence[float]) -> Dict[str, Any
 
 
 def auc(pos: Sequence[float], neg: Sequence[float]) -> float:
-    """ROC-AUC = P(margin câu có-thật > margin câu không-có), hoà tính 1/2 (Mann–Whitney)."""
+    """ROC-AUC = P(margin of a present question > margin of an absent question), ties count 1/2 (Mann–Whitney)."""
     import numpy as np
     if not len(pos) or not len(neg):
         return float("nan")
@@ -544,7 +544,7 @@ def agreement(questions: List[Dict[str, Any]], margin: Dict[str, float],
 
 
 def agree_run(run_dir: str, greedy_dir: str) -> Dict[str, Any]:
-    """Smoke test: quyết định τ = 0 của run (có thể --limit) so với greedy W12 trên các câu chung."""
+    """Smoke test: the run's τ = 0 decisions (possibly --limit) vs W12 greedy on the shared questions."""
     recs = _load_json(os.path.join(run_dir, "logits.json"))
     g = {p["question_id"]: parse_yes_no(p["prediction"]) for p in _load_json(os.path.join(greedy_dir, "predictions.json"))}
     qs = [{"question_id": r["question_id"]} for r in recs]
@@ -616,14 +616,14 @@ def analyze(pope_file: str, questions_dir: str, exp_root: str, n_boot: int = N_B
     pope = qdocs["popevi"]
     images = sorted({q["img_id"] for q in pope})
     have = lambda l, q: q in margins.get(l, {})
-    # (1) kiểm hợp lệ: quyết định ở τ = 0 trùng greedy W12
+    # (1) validity check: the decision at τ = 0 matches greedy W12
     agree = {l: agreement(pope, margins[l]["popevi"], greedy_parsed[l]) for l in CONFIGS if have(l, "popevi")}
     valid = all(agree[l]["agree"] >= AGREE_MIN for l in ("SH", "B1_ocr"))
     out["agreement_tau0_vs_greedy"] = agree
     out["agreement_raw_tau0_vs_greedy"] = {l: agreement(pope, margins_raw[l]["popevi"], greedy_parsed[l])["agree"]
                                            for l in agree}
     out["valid"] = valid
-    # (2) chẩn đoán (chỉ mô tả): AUC
+    # (2) diagnostics (descriptive only): AUC
     out["auc"] = {}
     for l in CONFIGS:
         a: Dict[str, Any] = {}
@@ -637,12 +637,12 @@ def analyze(pope_file: str, questions_dir: str, exp_root: str, n_boot: int = N_B
             a["calib"] = auc([margins[l]["calib"][q["question_id"]] for q in c if q["label"] == "yes"],
                              [margins[l]["calib"][q["question_id"]] for q in c if q["label"] == "no"])
         out["auc"][l] = a
-    # (3) τ trên calibration
+    # (3) τ on calibration
     lab_c = [q["label"] for q in qdocs["calib"]]
     out["tau"] = {l: select_tau(lab_c, [margins[l]["calib"][q["question_id"]] for q in qdocs["calib"]])
                   for l in CONFIGS if have(l, "calib")}
     tau_sh = out["tau"]["SH"]["tau"]
-    # (4) mốc: B1-ocr greedy W12 (đúng mốc của luật H4)
+    # (4) reference: B1-ocr greedy W12 (exactly the reference of rule H4)
     base_m, base_c = setting_metrics(pope, greedy_parsed["B1_ocr"], images)
 
     def apply(label: str, qset: str, tau: float) -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -657,7 +657,7 @@ def analyze(pope_file: str, questions_dir: str, exp_root: str, n_boot: int = N_B
     out["rule"] = {"tau_sh": tau_sh, "sh_fixed": fix_m, "b1_ocr_greedy": base_m, "delta_f1_pts": delta, "ci95_pts": ci,
                    "yes_ratio": yr}
     out["verdict"] = verdict_ryb(valid, ci, yr)
-    # (5) chỉ mô tả
+    # (5) descriptive only
     desc: Dict[str, Any] = {"SH_tau0_popevi": apply("SH", "popevi", 0.0)[0],
                             "SH_greedy_popevi": setting_metrics(pope, greedy_parsed["SH"], images)[0]}
     for l in ("B1_ocr", "B3full"):
@@ -724,10 +724,10 @@ def report(s: Dict[str, Any]) -> str:
 
 
 # =============================================================================
-# 4) Kiểm thử offline
+# 4) Offline tests
 # =============================================================================
 class _FakeTok:
-    """Tokenizer giả mô phỏng đúng kiểu tách của Qwen (meta v1/v2): 'không' = kh + ông, 'Có' = C + ó."""
+    """Fake tokenizer that mimics Qwen's exact splitting (meta v1/v2): 'không' = kh + ông, 'Có' = C + ó."""
     vocab = {"có": [10], "Có": [40, 41], "yes": [12], "Yes": [13],
              "không": [30, 31], "Không": [21], "no": [22], "No": [23]}
 
@@ -742,41 +742,41 @@ def _selftest_math() -> bool:
     try:
         import torch
     except ImportError:
-        print("⚠ không có torch -> bỏ qua kiểm phần toán (Colab có torch, notebook chạy selftest trên Colab)")
+        print("⚠ torch not available -> skipping the maths check (Colab has torch; the notebook runs the selftest on Colab)")
         return False
     tk = candidate_tokens(_FakeTok())
     V = 60
-    # (1) repetition penalty đúng ngữ nghĩa transformers
+    # (1) repetition penalty with the exact transformers semantics
     x = torch.tensor([2.0, -2.0, 3.0, 0.5])
     y = apply_repetition_penalty(x, [0, 1, 1], 2.0)
     assert torch.allclose(y, torch.tensor([1.0, -4.0, 3.0, 0.5])) and torch.equal(x, torch.tensor([2.0, -2.0, 3.0, 0.5]))
     assert torch.equal(apply_repetition_penalty(x, [0], 1.0), x)
-    # (2) margin = so token TỐT NHẤT mỗi phía (như greedy), KHÔNG cộng dồn — đúng ca lệch của smoke v2:
-    #     có 0,23 > từng token phía không (kh 0,13; no 0,13; Không 0,02) nhưng tổng phía không 0,28 > 0,23
+    # (2) margin = compare the BEST token on each side (like greedy), NOT summed — exactly the deviation case of smoke v2:
+    #     "có" 0.23 > each single token on the "no" side (kh 0.13; no 0.13; Không 0.02) but the "no" side sums to 0.28 > 0.23
     p = torch.full((V,), 1e-4)
     p[10], p[30], p[22], p[21] = 0.23, 0.13, 0.13, 0.02
     r = score_from_logits(torch.log(p / p.sum()), [5], tk, 1.0)
-    assert r["margin"] > 0 and r["top1_id"] == 10, r                       # greedy chọn "có" -> margin > 0
-    # (3) penalty đảo quyết định như W12: "có" (10) có trong prompt bị phạt, "Không" (21) thì không
+    assert r["margin"] > 0 and r["top1_id"] == 10, r                       # greedy picks "có" -> margin > 0
+    # (3) the penalty flips the decision as in W12: "có" (10) appears in the prompt and is penalised, "Không" (21) is not
     first = torch.zeros(V)
     first[10], first[21], first[30] = 12.0, 11.6, 9.0
     r = score_from_logits(first, [5, 10, 30, 31], tk, 1.05)
     assert r["margin_raw"] > 0 > r["margin"] and r["top1_id"] == 21, r
     assert abs(r["lp"]["có"] - float(torch.log_softmax(apply_repetition_penalty(first, [5, 10, 30, 31], 1.05), -1)[10])) < 1e-5
-    print("toán OK (penalty như transformers, margin = token tốt nhất mỗi phía như greedy, penalty đảo quyết định)")
+    print("maths OK (penalty as in transformers, margin = best token per side as in greedy, penalty flips the decision)")
     return True
 
 
 def _selftest_tiny_qwen() -> bool:
-    """Kiến trúc Qwen2.5-VL THẬT (transformers đang cài), trọng số ngẫu nhiên, rất nhỏ, chạy CPU vài giây.
-    So với CHÍNH model.generate(do_sample=False, repetition_penalty=1.05): điểm sau penalty của bước sinh đầu
-    (output_scores) phải trùng điểm v3 tính; token generate chọn phải là argmax của v3. Kiểm thêm: bỏ
-    mm_token_type_ids thì logit lệch (đường forward phải giữ mọi khoá processor)."""
+    """REAL Qwen2.5-VL architecture (installed transformers), random weights, very small, runs on CPU in a few seconds.
+    Compared with model.generate(do_sample=False, repetition_penalty=1.05) ITSELF: the post-penalty scores of the first
+    generation step (output_scores) must equal the v3 scores; the token generate picks must be the v3 argmax. Also checks: dropping
+    mm_token_type_ids shifts the logits (the forward path must keep every processor key)."""
     try:
         import torch
         from transformers import Qwen2_5_VLConfig, Qwen2_5_VLForConditionalGeneration
-    except Exception as e:                                    # máy không có transformers/torch -> Colab sẽ kiểm
-        print(f"⚠ bỏ qua kiểm Qwen2.5-VL tí hon ({type(e).__name__})")
+    except Exception as e:                                    # machine without transformers/torch -> Colab will check
+        print(f"⚠ skipping the tiny Qwen2.5-VL check ({type(e).__name__})")
         return False
     torch.manual_seed(0)
     img = 151655
@@ -796,7 +796,7 @@ def _selftest_tiny_qwen() -> bool:
         g = torch.Generator().manual_seed(100 + k)
         txt = torch.randint(200, 150000, (1, 9), generator=g)
         ids = torch.cat([txt[:, :2], torch.tensor([[151652] + [img] * 4 + [151653]]), txt[:, 2:],
-                         torch.tensor([[129133, 30664, 24015]])], 1)    # prompt chứa "có" và "không" như POPE-vi
+                         torch.tensor([[129133, 30664, 24015]])], 1)    # prompt contains "có" and "không" like POPE-vi
         tt = (ids == img).long()
         inp = {"input_ids": ids, "attention_mask": torch.ones_like(ids), "image_grid_thw": torch.tensor([[1, 4, 4]]),
                "pixel_values": torch.randn(16, 3 * 2 * 14 * 14, generator=g), "mm_token_type_ids": tt}
@@ -812,10 +812,10 @@ def _selftest_tiny_qwen() -> bool:
         r = score_from_logits(first, ids[0].tolist(), tok, 1.05)
         assert r["top1_id"] == int(out.sequences[0, -1])
         n_flip += int(torch.argmax(first)) != r["top1_id"]
-        assert float((no_tt - first).abs().max()) > 1e-4, "bỏ mm_token_type_ids mà logit không đổi"
-    assert worst < 1e-4, f"điểm v3 ≠ scores của generate (max |Δ| = {worst})"
-    print(f"tiny Qwen2.5-VL OK (6 input: điểm v3 = scores của generate, max |Δ| {worst:.1e}; token generate = argmax v3; "
-          f"bỏ mm_token_type_ids thì lệch)")
+        assert float((no_tt - first).abs().max()) > 1e-4, "dropping mm_token_type_ids did not change the logits"
+    assert worst < 1e-4, f"v3 scores ≠ generate scores (max |Δ| = {worst})"
+    print(f"tiny Qwen2.5-VL OK (6 inputs: v3 scores = generate scores, max |Δ| {worst:.1e}; generate token = v3 argmax; "
+          f"dropping mm_token_type_ids shifts them)")
     return True
 
 
@@ -832,7 +832,7 @@ def _selftest() -> None:
     assert 1.49 <= t["tau"] < 4.0 and t["balanced_accuracy"] == 1.0 and t["balanced_accuracy_at_0"] == 0.5, t
     assert select_tau(labs, [1.0] * 50 + [-1.0] * 50)["tau"] == 0.0
     print("tau + auc OK")
-    # (b) token ứng viên
+    # (b) candidate tokens
     tk = candidate_tokens(_FakeTok())
     assert tk["first"]["no"]["không"] == 30 and tk["first"]["yes"]["Có"] == 40 and tk["first_ids"] == [10, 12, 13, 21, 22, 23, 30, 40]
 
@@ -840,10 +840,10 @@ def _selftest() -> None:
         vocab = {**_FakeTok.vocab, "Không": [10, 50]}
     try:
         candidate_tokens(_BadTok())
-        raise AssertionError("không chặn hai phía chung token đầu")
+        raise AssertionError("the two sides sharing a first token not blocked")
     except ValueError:
         pass
-    print("token ứng viên OK (token đầu của từ nhiều token, chặn hai phía chung token đầu)")
+    print("candidate tokens OK (first token of multi-token words, two sides sharing a first token blocked)")
     if _selftest_math():
         _selftest_tiny_qwen()
 
@@ -853,10 +853,10 @@ def _selftest() -> None:
         pf = os.path.join(td, "pope.json")
         _write_json(pf, pope)
         c1, c2 = build_calib(vv, coco, pf, max_images=600), build_calib(vv, coco, pf, max_images=600)
-        assert json.dumps(c1, sort_keys=True) == json.dumps(c2, sort_keys=True), "build calib phải tất định"
+        assert json.dumps(c1, sort_keys=True) == json.dumps(c2, sort_keys=True), "the calib build must be deterministic"
         pimg = {q["img_id"] for q in pope["data"]}
         cimg = {q["img_id"] for q in c1["data"]}
-        assert not cimg & pimg and not cimg & {1, 2, 3, 4, 5}, "calib phải loại ảnh POPE-vi + ảnh train"
+        assert not cimg & pimg and not cimg & {1, 2, 3, 4, 5}, "calib must exclude POPE-vi images + train images"
         assert 6 in cimg and len(cimg) == 55, (sorted(cimg), c1["stats"])
         for img in cimg:
             qs = [q for q in c1["data"] if q["img_id"] == img]
@@ -868,7 +868,7 @@ def _selftest() -> None:
         assert all(q["question"].startswith("Có ") and q["question"].endswith(" trong ảnh không?") for q in t2["data"])
         print("build calib + t2 OK")
 
-        # (c) score_chunks: resume + kiểm id
+        # (c) score_chunks: resume + id check
         from src.data.vivqa_dataset import load_vivqa
         qfile = os.path.join(td, "q.json")
         _write_json(qfile, pope)
@@ -885,16 +885,16 @@ def _selftest() -> None:
         assert k1 == len(samples) and n == (len(samples) + 49) // 50 and calls[0][1] == 1.05
         os.remove(os.path.join(od, "chunks", "chunk_01.json"))
         score_chunks(samples, prm, od, 50, None, None, tk, 1.05, fake_score)
-        assert len(calls) - k1 == len(samples[50:100]), "resume phải chỉ chạy lại lô thiếu"
+        assert len(calls) - k1 == len(samples[50:100]), "resume must rerun only the missing batches"
         try:
             score_chunks(samples[::-1], prm, od, 50, None, None, tk, 1.05, fake_score)
-            raise AssertionError("không chặn lô lệch id")
+            raise AssertionError("batch with mismatched ids not blocked")
         except ValueError:
             pass
         assert calls[0][0].startswith("Câu hỏi: Trong ảnh có ")
-        print("score_chunks OK (resume, chặn lệch id, prompt dùng chung prompt_for_sample)")
+        print("score_chunks OK (resume, id-mismatch blocking, prompt shares prompt_for_sample)")
 
-        # (d) analyze trên dữ liệu giả
+        # (d) analyze on synthetic data
         qdir = os.path.join(td, "qdir")
         _write_json(os.path.join(qdir, QFILES["calib"]), c1)
         _write_json(os.path.join(qdir, QFILES["popevi_t2"]), t2)
@@ -947,14 +947,14 @@ def _selftest() -> None:
         world(bias_sh=4.0, sep_sh=3.0, greedy_noise=True)
         s3 = analyze(pf, qdir, exp, n_boot=300)
         assert not s3["valid"] and s3["verdict"] == "KHÔNG HỢP LỆ"
-        # thiếu run chỉ mô tả -> vẫn phán quyết; thiếu run bắt buộc -> lỗi
+        # descriptive run missing -> verdict still possible; required run missing -> error
         world(bias_sh=4.0, sep_sh=3.0, skip=OPTIONAL_RUNS)
         s5 = analyze(pf, qdir, exp, n_boot=300)
         assert s5["verdict"] == "ĐẠT" and len(s5["missing_optional"]) == len(OPTIONAL_RUNS), s5.get("errors")
         report(s5)
         world(bias_sh=4.0, sep_sh=3.0, skip=(("B1_ocr", "popevi"),))
         assert analyze(pf, qdir, exp, n_boot=300)["verdict"] == "KHÔNG HỢP LỆ"
-        # adapter khác run greedy / run smoke (--limit) -> lỗi hợp lệ
+        # adapter differs from the greedy run / smoke run (--limit) -> valid error
         world(bias_sh=4.0, sep_sh=3.0)
         mp = os.path.join(exp, logit_run_name("SH", "calib"), "meta.json")
         m = _load_json(mp)
@@ -968,12 +968,12 @@ def _selftest() -> None:
         m["limit"] = 300
         _write_json(mp, m)
         assert any("--limit" in e for e in analyze(pf, qdir, exp, n_boot=300)["errors"])
-        print("analyze OK (ĐẠT / KHÔNG ĐẠT / KHÔNG HỢP LỆ, run tuỳ chọn thiếu, run bắt buộc thiếu, adapter, smoke)")
+        print("analyze OK (PASS / FAIL / INVALID, optional run missing, required run missing, adapter, smoke)")
     print("yesno_calib selftest OK")
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="W13: thiên lệch 'có' của SH — R-YB v3 (token đầu + repetition penalty như generate)")
+    ap = argparse.ArgumentParser(description="W13: 'yes' bias of SH — R-YB v3 (first token + repetition penalty as in generate)")
     ap.add_argument("--build", action="store_true")
     ap.add_argument("--score", action="store_true")
     ap.add_argument("--agree", action="store_true")
@@ -982,12 +982,12 @@ def main() -> int:
     ap.add_argument("--coco_ann_dir")
     ap.add_argument("--vivqa_dir")
     ap.add_argument("--pope", default=os.path.join(REPO_ROOT, "experiments/W12_pope_vi_questions/pope_vi_questions_v1.json"))
-    ap.add_argument("--out_dir", help="--build: thư mục ghi 2 file câu hỏi")
-    ap.add_argument("--questions_dir", help="--analyze: thư mục có 2 file câu hỏi W13")
+    ap.add_argument("--out_dir", help="--build: output folder for the 2 question files")
+    ap.add_argument("--questions_dir", help="--analyze: folder containing the 2 W13 question files")
     ap.add_argument("--exp_root")
-    ap.add_argument("--out", help="--analyze: thư mục ghi summary")
-    ap.add_argument("--run_dir", help="--agree: thư mục run logit")
-    ap.add_argument("--greedy_dir", help="--agree: thư mục run greedy W12")
+    ap.add_argument("--out", help="--analyze: output folder for the summary")
+    ap.add_argument("--run_dir", help="--agree: logit run folder")
+    ap.add_argument("--greedy_dir", help="--agree: W12 greedy run folder")
     ap.add_argument("--data_file")
     ap.add_argument("--run_name")
     ap.add_argument("--drive_root", default="/content/drive/MyDrive/ViVQA-VLM")
@@ -1008,19 +1008,19 @@ def main() -> int:
         return 0
     if a.build:
         if not (a.coco_ann_dir and a.vivqa_dir and a.out_dir):
-            ap.error("--build cần --coco_ann_dir --vivqa_dir --out_dir")
+            ap.error("--build requires --coco_ann_dir --vivqa_dir --out_dir")
         for name, doc in ((QFILES["calib"], build_calib(a.vivqa_dir, a.coco_ann_dir, a.pope)),
                           (QFILES["popevi_t2"], build_template2(a.pope))):
             p = os.path.join(a.out_dir, name)
             if os.path.exists(p):
-                _log(f"⏭ {name} đã có -> KHÔNG sinh lại (bộ câu hỏi đã chốt) | sha256 {_sha256(p)}")
+                _log(f"⏭ {name} already exists -> NOT regenerated (question set is frozen) | sha256 {_sha256(p)}")
                 continue
             _write_json(p, doc)
-            _log(f"✔ {name}: {doc['stats']['unique_questions']} câu | sha256 {_sha256(p)}")
+            _log(f"✔ {name}: {doc['stats']['unique_questions']} questions | sha256 {_sha256(p)}")
         return 0
     if a.score:
         if not (a.data_file and a.run_name):
-            ap.error("--score cần --data_file --run_name")
+            ap.error("--score requires --data_file --run_name")
         score_run(a.data_file, a.run_name, a.drive_root, out_root=a.out_root, mode=a.mode, chunk=a.chunk,
                   image_dir=a.image_dir, limit=a.limit, adapter=a.adapter, ocr_backend=a.ocr_backend,
                   ocr_cache=a.ocr_cache, ocr_template=a.ocr_template, ocr_max_chars=a.ocr_max_chars,
@@ -1028,17 +1028,17 @@ def main() -> int:
         return 0
     if a.agree:
         if not (a.run_dir and a.greedy_dir):
-            ap.error("--agree cần --run_dir --greedy_dir")
+            ap.error("--agree requires --run_dir --greedy_dir")
         r = agree_run(a.run_dir, a.greedy_dir)
-        print(f"trùng greedy W12: {100 * r['agree']:.2f}% trên {r['n_parsed']} câu | lệch {r['mismatch_greedy_vs_logit']}")
+        print(f"agreement with W12 greedy: {100 * r['agree']:.2f}% on {r['n_parsed']} questions | mismatches {r['mismatch_greedy_vs_logit']}")
         if r["agree"] < AGREE_MIN:
-            print(f"❌ < {100 * AGREE_MIN:.0f}% -> DỪNG, gửi Claude output này (không chạy run đầy đủ)")
+            print(f"❌ < {100 * AGREE_MIN:.0f}% -> STOP, report this output for review (do not run the full run)")
             return 1
-        print(f"✅ ≥ {100 * AGREE_MIN:.0f}% -> cách đo v3 tái hiện greedy, chạy tiếp")
+        print(f"✅ ≥ {100 * AGREE_MIN:.0f}% -> the v3 measurement reproduces greedy, continue")
         return 0
     if a.analyze:
         if not (a.questions_dir and a.exp_root and a.out):
-            ap.error("--analyze cần --questions_dir --exp_root --out")
+            ap.error("--analyze requires --questions_dir --exp_root --out")
         s = analyze(a.pope, a.questions_dir, a.exp_root)
         _write_json(os.path.join(a.out, "yesno_calib_summary.json"), s)
         rep = report(s)
@@ -1046,7 +1046,7 @@ def main() -> int:
             fp.write(rep)
         print(rep)
         return 0 if not s.get("errors") else 1
-    ap.error("chọn một: --build | --score | --agree | --analyze | --selftest")
+    ap.error("choose one: --build | --score | --agree | --analyze | --selftest")
     return 2
 
 

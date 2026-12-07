@@ -32,8 +32,9 @@ công kiểu mù (blind), và đo hallucination bằng POPE-vi, một bộ 4.985
 do nhóm xây dựng. Kết quả cho
 thấy EM đánh giá thấp mô hình (khoảng 55\% lỗi EM là đúng ý), lỗi đọc chữ tiếng Việt
 còn chiếm khoảng 17 điểm EM, và hallucination chỉ chiếm khoảng 2--4\% câu trả lời.
-Mọi lần chạy dùng một GPU L4 với tối đa 8,4~GB VRAM và đều được ghi log trong một gói
-tái lập. Cuối cùng, hệ thống được đóng gói thành một prototype web hiển thị chữ OCR
+Huấn luyện và đánh giá chạy trên một GPU NVIDIA L4 24~GB của Google Colab; huấn luyện
+các mô hình chính thức cần tối đa 8,4~GB VRAM, và mọi lần huấn luyện và đánh giá đều được
+ghi log trong một gói tái lập. Cuối cùng, hệ thống được đóng gói thành một prototype web hiển thị chữ OCR
 làm bằng chứng cho mỗi câu trả lời.
 
 \vspace{1em}

@@ -1,81 +1,79 @@
 # ViVQA-VLM
 
-**Efficient Vietnamese Visual Question Answering using Vision-Language Models** — Đồ án tốt nghiệp (Capstone, ĐH FPT).
+**Efficient Vietnamese Visual Question Answering using Vision-Language Models** — Capstone project (FPT University, project code FA26AI29 / group GFA26AI35).
 
-Hệ thống nhận **ảnh** + **câu hỏi tiếng Việt** → dùng **Vision-Language Model** (baseline reproduce: BLIP-2 / Florence-2 / Qwen2.5-VL) thích nghi **chỉ bằng PEFT (LoRA / QLoRA 4/8-bit) — không full fine-tuning**, kết hợp OCR (PaddleOCR / VietOCR) và tùy chọn RAG → trả **câu trả lời tiếng Việt**. Benchmark **ViVQA** (general) + **ViTextVQA** (scene-text); đánh giá bằng **EM · VQA Accuracy · ANLS**, kèm **ablation**, **error analysis** và **hallucination analysis**. Mọi run log split, seed, hardware, hyperparameters, thời gian train/inference để đảm bảo reproducibility.
+The system takes an **image** and a **Vietnamese question** and returns a **Vietnamese answer**. It adapts a reproduced vision-language model (**Qwen2.5-VL-3B-Instruct**) **with PEFT only (QLoRA, 4-bit NF4) — no full fine-tuning** — and adds an OCR-aware prompt (PaddleOCR text detection + VietOCR text recognition). Benchmarks: **ViVQA** (general questions) and **ViTextVQA** (scene-text questions). Primary metrics: **Exact Match (EM) · VQA Accuracy · ANLS**; token-F1 is a secondary metric. The study includes an **ablation study**, **error analysis** and a **hallucination analysis** (POPE-vi). Every run logs its data split, seed, hardware, hyper-parameters, library versions and train/inference time.
 
-## 🎯 Deliverable cuối cùng
+> **About this snapshot.** This folder is the source-code snapshot submitted to EduNext. It is an English-translated copy of repository commit `7c9d07a` (public repository `PLHGNAOH/ViVQA-VLM`). Only comments, docstrings, console/log messages, command-line help texts and documentation were translated; program logic, identifiers and data strings are unchanged (see *Language note* below).
 
-1. **Code demo** — prototype web: upload ảnh, hỏi tiếng Việt, hiển thị câu trả lời + confidence / OCR evidence (`src/prototype/`).
-2. **Slides** — 6 bộ slide cuối (Claude/Gemini/Fable × VI/EN) + link Canva; các bộ cũ (Review 1, Review 2, cumulative, final_defense) nằm trong lịch sử git tại `7b45ff6` (`docs/04_slides/`).
-3. **Báo cáo (Overleaf)** — thesis LaTeX viết trên Overleaf, đồng bộ bản `.tex` + hình/bảng về `docs/03_report/` (`docs/03_report/README.md`).
+## Final deliverables
 
-## 📁 Cây thư mục (tóm tắt)
+1. **Demo code** — research prototype (Gradio web UI): upload an image, ask in Vietnamese, see the answer with a confidence level and OCR evidence (`src/prototype/`).
+2. **Slides** — final defense deck (submitted separately).
+3. **Thesis** — LaTeX thesis written on Overleaf (submitted separately as PDF).
+
+## Folder structure (this snapshot)
 
 ```text
 ViVQA-VLM/
-├── README.md                 # file này
-├── requirements.txt          # thư viện cơ bản (chạy local, CPU)
-├── requirements-colab.txt    # thư viện GHIM để tái lập trên Colab L4 (W14)
+├── README.md                 # this file
+├── requirements.txt          # basic libraries (local CPU use)
+├── requirements-colab.txt    # PINNED libraries to reproduce on Colab L4 (W14)
+├── demo.cmd                  # Windows launcher for the local demo
 ├── docs/
-│   ├── 00_admin/             # đăng ký đề tài, form GVHD, timeline
-│   ├── 01_proposal/          # capstone proposal (docx/pdf)
-│   ├── 02_references/        # PDF paper + Reading_Notes + báo cáo tham chiếu
-│   ├── 03_report/            # thesis LaTeX (đồng bộ Overleaf) + R1..R7
-│   ├── 04_slides/            # 6 bộ slide cuối (Claude/Gemini/Fable × VI/EN) + link Canva; các bộ cũ (Review 1, Review 2, cumulative, final_defense) nằm trong lịch sử git tại 7b45ff6
-│   ├── notes/ · templates/   # ghi chú & template nhóm
-│   ├── W01/ … W14/           # deliverable theo tuần (README = luật ghi trước + kết quả; Wxx_Team_Report.md)
-│   ├── REPRODUCE.md          # hướng dẫn tái lập mọi số chính thức + prototype (W14)
-│   ├── Glossary.md           # sổ tay thuật ngữ (ôn bảo vệ)
-│   ├── Review_W01-W04_and_Defense_Prep.md
-│   └── master_instruction.md
+│   ├── REPRODUCE.md          # how to reproduce every official number + the prototype
+│   ├── Glossary.md           # glossary of terms
+│   └── W14/official_models.md  # table of official models (generated from configs/official_models.json)
+├── configs/                  # qwen_lora.yaml, pope_vi_objects.json, official_models.json (record of official models)
 ├── src/
-│   ├── data/                 # dataset, OCR + cache (ocr.py), kiểm EXIF (exif_audit.py)
+│   ├── data/                 # dataset preparation, OCR + cache (ocr.py), EXIF audit (exif_audit.py)
 │   ├── models/               # VLM loader
 │   ├── prompting/            # prompt builder
-│   ├── baseline/             # baseline reproduce
 │   ├── adaptation/           # PEFT: train_qlora.py (QLoRA 4-bit), lora_targets.py
-│   ├── eval/                 # run_baseline.py, metrics, so ghép cặp, ablation, POPE-vi, error analysis, repro_manifest.py
-│   └── prototype/            # app.py (Gradio), core.py, ocr_worker.py, infer.py (dòng lệnh), demo_examples.py
-├── notebooks/                # 00–28: mỗi notebook = 1 thí nghiệm, Run all trên Colab (xem docs/REPRODUCE.md)
-├── configs/                  # qwen_lora.yaml, pope_vi_objects.json, official_models.json (biên bản model chính thức)
-├── data/                     # raw/processed/ocr/splits + ViVQA-X/
-├── adapters/                 # (trên Drive, không lên git) LoRA/QLoRA adapter — sha256 ở configs/official_models.json
-├── experiments/              # run dir Wxx_<tên>
-└── _archive/                 # tài liệu/khảo sát cũ, code khóa Agentic-RAG (tham khảo)
+│   ├── eval/                 # run_baseline.py, metrics, paired tests, ablations, POPE-vi, error analysis, repro_manifest.py
+│   └── prototype/            # app.py (Gradio), core.py, ocr_worker.py, infer.py (command line), demo_examples.py
+├── notebooks/                # 00–29: one notebook = one experiment, "Run all" on Colab (see docs/REPRODUCE.md)
+└── experiments/              # one folder per run (Wxx_<name>): metrics, predictions, signatures, logs
 ```
 
-## ⚙️ Setup
+Not included in this snapshot (kept on Google Drive or in the GitHub history): datasets and images (`data/`), LoRA adapters (`adapters/`, ~30 MB each; the prototype adapter SH is submitted separately as `Adapter_SH.zip`), and the weekly design records `docs/Wxx/` (pre-registered rules and weekly reports).
+
+## Setup
 
 ```bash
-# Python 3.10+ (khuyến nghị dùng venv riêng)
+# Python 3.10+ (a dedicated virtual environment is recommended)
 python -m venv .venv
 # Windows: .venv\Scripts\activate   |   Linux/Mac: source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Stack: Python · PyTorch · HuggingFace `transformers` / `peft` / `bitsandbytes` · PaddleOCR / VietOCR · Gradio.
-Môi trường thực tế: **Google Colab Pro** (L4 cho train / eval / prototype, T4 cho OCR cache); trường không có GPU server (W06).
+Stack: Python · PyTorch · Hugging Face `transformers` / `peft` / `bitsandbytes` · PaddleOCR / VietOCR · Gradio.
+Actual compute: **Google Colab Pro** (L4 for training / evaluation / prototype, T4 for building the OCR cache); no university GPU server was available (W06).
 
-**Tái lập kết quả (gói tái lập, master §10):** [`docs/REPRODUCE.md`](docs/REPRODUCE.md) · thư viện ghim: [`requirements-colab.txt`](requirements-colab.txt) · model chính thức + sha256 adapter: [`docs/W14/official_models.md`](docs/W14/official_models.md) · suy luận dòng lệnh: `python -m src.prototype.infer --official sh --image … --question …`
+**Reproducing the results:** [`docs/REPRODUCE.md`](docs/REPRODUCE.md) · pinned libraries: [`requirements-colab.txt`](requirements-colab.txt) · official models + adapter sha256: [`docs/W14/official_models.md`](docs/W14/official_models.md) · command-line inference: `python -m src.prototype.infer --official sh --image … --question …`
 
-## 👥 Phân công (4 SV)
+## Team roles (4 students)
 
-| SV  | Mảng                       | Trách nhiệm chính |
-|-----|----------------------------|-------------------|
-| SV1 | VLM / Baseline             | Reproduce baseline (BLIP-2 / Florence-2 / Qwen2.5-VL) |
-| SV2 | Dataset / OCR              | ViVQA, ViTextVQA, PaddleOCR / VietOCR, split + seed |
-| SV3 | PEFT / Training            | LoRA, QLoRA, prompting, multimodal prompting, RAG |
-| SV4 | Evaluation / Deployment    | EM / VQA-Acc / ANLS, ablation, hallucination, prototype |
+| Student | Area | Main responsibilities |
+|---|---|---|
+| SV1 | VLM / Baseline | Reproduce the baseline (Qwen2.5-VL-3B; BLIP-2 and Florence-2 were surveyed) |
+| SV2 | Dataset / OCR | ViVQA, ViTextVQA, PaddleOCR / VietOCR, splits + seeds |
+| SV3 | PEFT / Training | LoRA / QLoRA, OCR-aware prompting |
+| SV4 | Evaluation / Deployment | EM / VQA-Acc / ANLS, ablations, hallucination, prototype |
 
-## 🔒 Ràng buộc cứng (PEFT-only)
+## Hard constraints (PEFT-only)
 
-- **Chỉ** LoRA / QLoRA (4-bit hoặc 8-bit) khi fine-tune. **Không** full fine-tuning.
-- Cải tiến phải so với baseline đã reproduce dưới **cùng split · cùng seed · cùng hardware protocol**.
-- Chạy được trên Colab Pro/Premium hoặc GPU trường.
+- Fine-tuning uses **only** LoRA / QLoRA (4-bit or 8-bit). **No** full fine-tuning.
+- Every improvement is compared with the reproduced baseline under the **same split · same seed · same hardware protocol**.
+- Everything runs on Colab Pro/Premium (or a university GPU).
 
-## 📌 Bắt đầu từ đâu
+## Where to start
 
-1. Đọc `docs/master_instruction.md`, rồi `docs/REPRODUCE.md` (chạy lại mọi số chính thức + prototype).
-2. Tuần 2: `docs/W02/` (index + `WEEK2_STATUS.md`). Tuần 1: `docs/W01/`. Scaffold W03–W15: `_archive/docs_weekly_legacy_2026-09-16/`.
-3. Đặt dataset vào `data/`; viết code vào `src/{data,baseline,adaptation,eval,prototype}`.
+1. Read [`docs/REPRODUCE.md`](docs/REPRODUCE.md) (re-run every official number and the prototype).
+2. Offline checks without a GPU: `python -m src.eval.metrics`, `python -m src.prompting.builder`, and the `--selftest` loop in `docs/REPRODUCE.md` §7.
+3. Local Windows demo: see `src/prototype/README.md` (`demo.cmd`).
+
+## Language note
+
+The research targets **Vietnamese** VQA, so some strings are Vietnamese **by design** and were intentionally left untranslated:
+model prompts and answer-format instructions, yes/no tokens (`có` / `không`), dataset questions/answers and test fixtures, Vietnamese keyword lists used by the question-type classifier and the metrics, the Vietnamese demo UI labels, and the verdict/report labels that are stored in (and compared against) the experiment logs under `experiments/`. The experiment logs themselves (`experiments/`) and notebook cell outputs are kept verbatim as the original evidence record.

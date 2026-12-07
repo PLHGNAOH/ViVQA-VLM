@@ -1,28 +1,28 @@
 """
-token_budget.py — W15 (góp ý Review 2, G1): mỗi câu hỏi tốn bao nhiêu token, so với sức chứa của model.
+token_budget.py — W15 (Review 2 feedback, G1): how many tokens each question uses, compared with the model's capacity.
 
-VẤN ĐỀ (hội đồng Review 2, 29/10/2026): slide kiến trúc chưa nói rõ ảnh, câu hỏi và dòng OCR
-mỗi phần chiếm bao nhiêu token, và tổng đó so với context window của Qwen2.5-VL-3B ra sao.
+PROBLEM (Review 2 committee, 29/10/2026): the architecture slide did not state how many tokens the image, the question and the OCR line
+each take, nor how the total compares with the context window of Qwen2.5-VL-3B.
 
-CÁCH ĐO (chính xác, không ước lượng bằng số ký tự):
-  - Token ẢNH: đi đúng đường của run_eval.generate_answer — qwen_vl_utils.fetch_image (smart_resize lần 1,
-    mặc định của qwen_vl_utils) rồi image processor của Qwen (smart_resize lần 2 với min/max_pixels của
-    config: 200.704 / 401.408 px = 256 / 512 token). Số token = (H/14)·(W/14)/4 (patch 14, gộp 2×2).
-    Chỉ cần kích thước ảnh (đọc header), không giải mã ảnh -> nhanh.
-  - Token CHỮ: tokenizer Qwen trên chuỗi chat template thật (system + câu hỏi [+ dòng OCR]),
-    chuỗi này có đúng 1 token <|image_pad|>; processor nở token đó thành N token ảnh. Vậy:
-        tổng_input = len(ids(chat_template)) − 1 + N_ảnh
-  - Token ĐÁP ÁN (lúc train): build_target_text(pick_answer(s)) như train_qlora.
-  - KIỂM CHỨNG: với một mẫu ngẫu nhiên mỗi tập (seed 42), chạy NGUYÊN đường processor(text, images)
-    như lúc suy luận và so từng câu: tổng input_ids và số <|image_pad|> phải TRÙNG HỆT. Lệch dù 1 câu
-    -> tập đó tự chuyển sang đo bằng đường đầy đủ cho mọi câu (chậm hơn nhưng vẫn đúng).
+MEASUREMENT (exact, not estimated from character counts):
+  - IMAGE tokens: follow exactly the path of run_eval.generate_answer — qwen_vl_utils.fetch_image (first smart_resize,
+    qwen_vl_utils default), then Qwen's image processor (second smart_resize with the config's min/max_pixels:
+    200,704 / 401,408 px = 256 / 512 tokens). Token count = (H/14)·(W/14)/4 (patch 14, 2×2 merge).
+    Only the image size is needed (read from the header), the image is not decoded -> fast.
+  - TEXT tokens: the Qwen tokenizer on the real chat-template string (system + question [+ OCR line]);
+    this string contains exactly 1 <|image_pad|> token, which the processor expands into N image tokens. So:
+        total_input = len(ids(chat_template)) − 1 + N_image
+  - ANSWER tokens (at training time): build_target_text(pick_answer(s)) as in train_qlora.
+  - VALIDATION: on a random sample of each set (seed 42), run the FULL processor(text, images) path
+    as at inference and compare question by question: total input_ids and the number of <|image_pad|> must be IDENTICAL. A difference on even 1 question
+    -> that set automatically switches to measuring every question with the full path (slower but still exact).
 
-Kết quả: experiments/W15_token_budget/{summary.json, summary.md, per_sample_<split>.csv, validation.json}
+Output: experiments/W15_token_budget/{summary.json, summary.md, per_sample_<split>.csv, validation.json}
 
-Chạy (Colab, CPU là đủ — không cần GPU):
+Run (Colab, CPU is enough — no GPU needed):
   python -m src.eval.token_budget --run --drive_root /content/drive/MyDrive/ViVQA-VLM \
          --out /content/drive/MyDrive/ViVQA-VLM/experiments/W15_token_budget
-Kiểm thử offline (không mạng, không transformers):
+Offline test (no network, no transformers):
   python -m src.eval.token_budget --selftest
 """
 from __future__ import annotations
@@ -43,16 +43,16 @@ OUT_NAME = "W15_token_budget"
 MODEL_ID = "Qwen/Qwen2.5-VL-3B-Instruct"
 MODEL_REVISION = "66285546d2b821cf421d4f5eb2576359d3770cd3"      # = experiments/W07_config_freeze_L4_seed42
 CANON_MIN_PIXELS = 200704       # 256 token — configs/qwen_lora.yaml
-CANON_MAX_PIXELS = 401408       # 512 token — chốt W07
-ALT_MAX_PIXELS = 1003520        # 1.280 token — mức đã thử ở W06/W07
+CANON_MAX_PIXELS = 401408       # 512 tokens — frozen in W07
+ALT_MAX_PIXELS = 1003520        # 1,280 tokens — the level tried in W06/W07
 MAX_NEW_TOKENS = 32             # configs/qwen_lora.yaml prompting.max_new_tokens
 OCR_BACKEND = "paddledet_vietocr"
 OCR_MAX_CHARS = 600
-VALIDATE_N = 150                # số câu kiểm chứng bằng đường processor đầy đủ, mỗi tập
+VALIDATE_N = 150                # number of questions verified through the full processor path, per set
 SEED = 42
 
-# Tập đo: model chính thức dùng tập nào, ở mode prompt nào (configs/official_models.json).
-#   C3 (ViVQA) = zero_shot · B1/B2 = zero_shot · B3-full (ViTextVQA) = ocr · SH (cả hai) = ocr
+# Measurement sets: which set and which prompt mode each official model uses (configs/official_models.json).
+#   C3 (ViVQA) = zero_shot · B1/B2 = zero_shot · B3-full (ViTextVQA) = ocr · SH (both) = ocr
 SPLITS: Dict[str, Dict[str, Any]] = {
     "vivqa_test":      {"dataset": "vivqa", "data_rel": "data/vivqa/test.json", "train": False},
     "vivqa_train":     {"dataset": "vivqa", "data_rel": "data/vivqa/train.json", "train": True},
@@ -64,10 +64,10 @@ PCTS = (50, 95, 99)
 
 
 # --------------------------------------------------------------------------- #
-# 1) Hàm thuần (kiểm thử offline được)
+# 1) Pure functions (testable offline)
 # --------------------------------------------------------------------------- #
 def percentile(xs: List[float], q: float) -> float:
-    """Percentile kiểu 'nearest-rank' (không nội suy) -> luôn là một giá trị có thật trong dữ liệu."""
+    """'Nearest-rank' percentile (no interpolation) -> always a value that actually occurs in the data."""
     if not xs:
         return float("nan")
     s = sorted(xs)
@@ -86,19 +86,19 @@ def describe(xs: List[float]) -> Dict[str, float]:
 
 def visual_tokens(h: int, w: int, resize1: Callable[[int, int], Tuple[int, int]],
                   resize2: Callable[[int, int], Tuple[int, int]], patch: int = 14, merge: int = 2) -> Tuple[int, int, int]:
-    """(H, W, N_token) sau 2 lần smart_resize. N = (H/patch)·(W/patch)/merge²."""
+    """(H, W, N_token) after 2 smart_resize passes. N = (H/patch)·(W/patch)/merge²."""
     h1, w1 = resize1(h, w)
     h2, w2 = resize2(h1, w1)
     return h2, w2, (h2 // patch) * (w2 // patch) // (merge * merge)
 
 
 def kv_cache_bytes_per_token(num_layers: int, num_kv_heads: int, head_dim: int, bytes_per_value: int = 2) -> int:
-    """KV cache của 1 token: K và V, mỗi lớp, mỗi KV-head, head_dim giá trị, bf16 = 2 byte."""
+    """KV cache of 1 token: K and V, per layer, per KV head, head_dim values, bf16 = 2 bytes."""
     return 2 * num_layers * num_kv_heads * head_dim * bytes_per_value
 
 
 def assemble_prompt_parts(sample: Dict[str, Any], mode: str) -> str:
-    """Phần chữ của prompt — đúng hàm prompt_for_sample mà train/eval dùng chung."""
+    """Text part of the prompt — exactly the prompt_for_sample function shared by train/eval."""
     from src.prompting.builder import prompt_for_sample
     prompting = {"mode": mode, "ocr": {"template": "v1"}} if mode == "ocr" else {"mode": mode}
     return prompt_for_sample(sample, prompting)
@@ -106,7 +106,7 @@ def assemble_prompt_parts(sample: Dict[str, Any], mode: str) -> str:
 
 def summarize(rows: List[Dict[str, Any]], context_window: int, kv_per_token: int,
               max_new_tokens: int = MAX_NEW_TOKENS, is_train: bool = False) -> Dict[str, Any]:
-    """Thống kê 1 tập × 1 mode. rows: mỗi câu một dict số nguyên (xem measure_split)."""
+    """Statistics of 1 set × 1 mode. rows: one dict of integers per question (see measure_split)."""
     img = [r["img_tok"] for r in rows]
     out: Dict[str, Any] = {
         "n_questions": len(rows),
@@ -139,7 +139,7 @@ def summarize(rows: List[Dict[str, Any]], context_window: int, kv_per_token: int
 
 
 def render_md(summary: Dict[str, Any]) -> str:
-    """Bảng markdown gọn cho thesis/slide."""
+    """Compact markdown table for the thesis/slides."""
     c = summary["model"]
     lines = [f"# Token budget — {c['model_id']} ({TOKEN_BUDGET_VERSION})", "",
              f"Context window (max_position_embeddings): **{c['context_window']:,}** token · "
@@ -172,10 +172,10 @@ def render_md(summary: Dict[str, Any]) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# 2) Phần cần transformers / qwen_vl_utils (import trễ)
+# 2) Parts that need transformers / qwen_vl_utils (lazy import)
 # --------------------------------------------------------------------------- #
 def load_qwen_bits() -> Dict[str, Any]:
-    """Processor + config + 2 hàm smart_resize đúng như đường suy luận."""
+    """Processor + config + the 2 smart_resize functions exactly as on the inference path."""
     from transformers import AutoConfig, AutoProcessor
     from transformers.models.qwen2_vl.image_processing_qwen2_vl import smart_resize as hf_smart_resize
     from qwen_vl_utils import vision_process as vp
@@ -186,21 +186,21 @@ def load_qwen_bits() -> Dict[str, Any]:
     ip = processor.image_processor
     p_min, p_max = int(ip.size["shortest_edge"]), int(ip.size["longest_edge"])   # transformers 5.x: size dict
     if (p_min, p_max) != (CANON_MIN_PIXELS, CANON_MAX_PIXELS):
-        raise ValueError(f"processor min/max_pixels = {p_min}/{p_max}, khác config {CANON_MIN_PIXELS}/{CANON_MAX_PIXELS}")
+        raise ValueError(f"processor min/max_pixels = {p_min}/{p_max}, differs from config {CANON_MIN_PIXELS}/{CANON_MAX_PIXELS}")
     patch, merge = int(ip.patch_size), int(ip.merge_size)
     factor = patch * merge
     # qwen_vl_utils 0.0.14: fetch_image(ele, image_patch_size=14) -> factor 14·SPATIAL_MERGE_SIZE,
-    # min/max = IMAGE_MIN/MAX_TOKEN_NUM·factor² (bản cũ: IMAGE_FACTOR, MIN_PIXELS, MAX_PIXELS — cùng giá trị)
+    # min/max = IMAGE_MIN/MAX_TOKEN_NUM·factor² (old version: IMAGE_FACTOR, MIN_PIXELS, MAX_PIXELS — same values)
     vu_factor = 14 * getattr(vp, "SPATIAL_MERGE_SIZE", 2)
     vu_min = getattr(vp, "IMAGE_MIN_TOKEN_NUM", None)
     vu_min = vu_min * vu_factor ** 2 if vu_min else getattr(vp, "MIN_PIXELS", 4 * 28 * 28)
     vu_max = getattr(vp, "IMAGE_MAX_TOKEN_NUM", None)
     vu_max = vu_max * vu_factor ** 2 if vu_max else getattr(vp, "MAX_PIXELS", 16384 * 28 * 28)
 
-    def resize1(h, w):                     # qwen_vl_utils.fetch_image (mặc định, không truyền min/max)
+    def resize1(h, w):                     # qwen_vl_utils.fetch_image (default, no min/max passed)
         return vp.smart_resize(h, w, factor=vu_factor, min_pixels=vu_min, max_pixels=vu_max)
 
-    def resize2(h, w, max_pixels=CANON_MAX_PIXELS):    # image processor của Qwen
+    def resize2(h, w, max_pixels=CANON_MAX_PIXELS):    # Qwen's image processor
         return hf_smart_resize(h, w, factor=factor, min_pixels=CANON_MIN_PIXELS, max_pixels=max_pixels)
 
     tc = getattr(cfg, "text_config", None) or cfg
@@ -217,7 +217,7 @@ def load_qwen_bits() -> Dict[str, Any]:
 
 
 def image_size(path: str) -> Tuple[int, int]:
-    """(H, W) như generate_answer thấy: Image.open(...).convert('RGB') KHÔNG xoay EXIF -> kích thước thô."""
+    """(H, W) as generate_answer sees it: Image.open(...).convert('RGB') does NOT apply EXIF rotation -> raw size."""
     from PIL import Image
     with Image.open(path) as im:
         w, h = im.size
@@ -228,7 +228,7 @@ _TINY = None
 
 
 def chat_text(processor, prompt_text: str) -> str:
-    """Chuỗi chat template (tokenize=False) — giống generate_answer; ảnh chỉ là chỗ giữ, chưa nở token."""
+    """Chat-template string (tokenize=False) — same as generate_answer; the image is only a placeholder, not yet expanded into tokens."""
     global _TINY
     from PIL import Image
     from src.prompting.builder import to_chat_messages
@@ -239,7 +239,7 @@ def chat_text(processor, prompt_text: str) -> str:
 
 
 def full_path_count(qb: Dict[str, Any], image_path: str, prompt_text: str) -> Tuple[int, int]:
-    """Đường đầy đủ như run_eval.generate_answer: trả (len(input_ids), số <|image_pad|>)."""
+    """Full path as in run_eval.generate_answer: returns (len(input_ids), number of <|image_pad|>)."""
     from PIL import Image
     from qwen_vl_utils import process_vision_info
     from src.prompting.builder import to_chat_messages
@@ -255,7 +255,7 @@ def full_path_count(qb: Dict[str, Any], image_path: str, prompt_text: str) -> Tu
 
 def measure_split(name: str, samples: List[Dict[str, Any]], qb: Dict[str, Any], mode: str, is_train: bool,
                   size_cache: Dict[str, Tuple[int, int]]) -> List[Dict[str, Any]]:
-    """Đo từng câu bằng đường nhanh (kích thước ảnh + tokenizer)."""
+    """Measure each question with the fast path (image size + tokenizer)."""
     from src.adaptation.train_qlora import build_target_text, pick_answer
     tok = qb["processor"].tokenizer
     rows, t0 = [], time.time()
@@ -277,7 +277,7 @@ def measure_split(name: str, samples: List[Dict[str, Any]], qb: Dict[str, Any], 
             q_cache[q] = len(tok(q, add_special_tokens=False)["input_ids"])
         ocr_tok = 0
         if mode == "ocr" and s.get("ocr_texts"):
-            ocr_line = prompt.split("\n")[0]                     # đúng dòng "Văn bản đọc được trong ảnh: …"
+            ocr_line = prompt.split("\n")[0]                     # exactly the line "Văn bản đọc được trong ảnh: …"
             ocr_tok = len(tok(ocr_line + "\n", add_special_tokens=False)["input_ids"])
         row = {"question_id": s["question_id"], "image": os.path.basename(p), "h": h, "w": w,
                "img_tok": n_img, "native_tok": n_native, "alt_tok": n_alt, "q_tok": q_cache[q],
@@ -286,13 +286,13 @@ def measure_split(name: str, samples: List[Dict[str, Any]], qb: Dict[str, Any], 
             row["ans_tok"] = len(tok(build_target_text(pick_answer(s)), add_special_tokens=False)["input_ids"])
         rows.append(row)
         if (i + 1) % 5000 == 0:
-            print(f"  [{name}|{mode}] {i + 1}/{len(samples)} câu ({time.time() - t0:.0f}s)", flush=True)
+            print(f"  [{name}|{mode}] {i + 1}/{len(samples)} questions ({time.time() - t0:.0f}s)", flush=True)
     return rows
 
 
 def validate(name: str, samples: List[Dict[str, Any]], rows: List[Dict[str, Any]], qb: Dict[str, Any],
              mode: str, n: int = VALIDATE_N) -> Dict[str, Any]:
-    """So đường nhanh với đường processor đầy đủ trên n câu ngẫu nhiên (seed 42)."""
+    """Compare the fast path with the full processor path on n random questions (seed 42)."""
     idx = sorted(random.Random(SEED).sample(range(len(samples)), min(n, len(samples))))
     bad = []
     for i in idx:
@@ -304,7 +304,7 @@ def validate(name: str, samples: List[Dict[str, Any]], rows: List[Dict[str, Any]
 
 
 def fix_image_tokens(samples: List[Dict[str, Any]], rows: List[Dict[str, Any]], qb: Dict[str, Any]) -> None:
-    """Dự phòng mức 1: token ảnh lấy từ processor thật, MỘT lần mỗi ảnh (giữ phần chữ của đường nhanh)."""
+    """Level-1 fallback: image tokens taken from the real processor, ONCE per image (keeps the text part of the fast path)."""
     per_img: Dict[str, int] = {}
     for s, r in zip(samples, rows):
         p = s["image_path"]
@@ -315,7 +315,7 @@ def fix_image_tokens(samples: List[Dict[str, Any]], rows: List[Dict[str, Any]], 
 
 
 def full_measure(samples: List[Dict[str, Any]], rows: List[Dict[str, Any]], qb: Dict[str, Any], mode: str) -> None:
-    """Dự phòng mức 2 (chậm): đo MỌI câu bằng đường đầy đủ (ghi đè input_tok/img_tok/text_tok)."""
+    """Level-2 fallback (slow): measure EVERY question with the full path (overwrites input_tok/img_tok/text_tok)."""
     for s, r in zip(samples, rows):
         total, n_pad = full_path_count(qb, s["image_path"], assemble_prompt_parts(s, mode))
         r["input_tok"], r["img_tok"], r["text_tok"] = total, n_pad, total - n_pad
@@ -328,11 +328,11 @@ def load_split(drive_root: str, key: str, image_dirs: Dict[str, str]) -> List[Di
     spec = SPLITS[key]
     samples = load_vivqa(os.path.join(drive_root, spec["data_rel"]), image_dir=image_dirs[spec["dataset"]])
     if spec["train"]:
-        samples, dropped = filter_trainable(samples)     # đúng như lúc train
-        print(f"  {key}: bỏ {len(dropped)} câu không train được (như train_qlora)")
+        samples, dropped = filter_trainable(samples)     # exactly as in training
+        print(f"  {key}: dropped {len(dropped)} untrainable questions (as in train_qlora)")
     missing = [s["image_path"] for s in samples if not os.path.exists(s["image_path"])]
     if missing:
-        raise FileNotFoundError(f"{key}: thiếu {len(missing)} ảnh, vd {missing[0]}")
+        raise FileNotFoundError(f"{key}: missing {len(missing)} images, e.g. {missing[0]}")
     cache = load_ocr_cache(default_cache_path(drive_root, spec["dataset"], OCR_BACKEND))
     attach_ocr(samples, cache, max_chars=OCR_MAX_CHARS, min_conf=0.0)
     return samples
@@ -353,24 +353,24 @@ def run(drive_root: str, out: str, splits: Optional[List[str]] = None) -> Dict[s
     os.makedirs(out, exist_ok=True)
     t_start = time.time()
     qb = load_qwen_bits()
-    print("model:", json.dumps(qb["model"]), "| qwen_vl_utils mặc định:", qb["vu_defaults"], flush=True)
+    print("model:", json.dumps(qb["model"]), "| qwen_vl_utils defaults:", qb["vu_defaults"], flush=True)
     image_dirs = {ds: prepare_images(ds, drive_root) for ds in ("vivqa", "vitextvqa_official")}
     results, validation, size_cache = {}, [], {}
     for key in (splits or list(SPLITS)):
         samples = load_split(drive_root, key, image_dirs)
-        print(f"== {key}: {len(samples)} câu", flush=True)
+        print(f"== {key}: {len(samples)} questions", flush=True)
         for mode in MODES:
             rows = measure_split(key, samples, qb, mode, SPLITS[key]["train"], size_cache)
             v = validate(key, samples, rows, qb, mode)
             v["method"] = "fast"
             if v["n_mismatch"]:
-                print(f"  ⚠ {key}|{mode}: đường nhanh lệch {v['n_mismatch']}/{v['n_checked']} câu "
-                      f"(vd {v['examples'][:2]}) -> lấy token ảnh từ processor, mỗi ảnh 1 lần", flush=True)
+                print(f"  ⚠ {key}|{mode}: fast path mismatched on {v['n_mismatch']}/{v['n_checked']} questions "
+                      f"(e.g. {v['examples'][:2]}) -> taking image tokens from the processor, once per image", flush=True)
                 fix_image_tokens(samples, rows, qb)
                 v2 = validate(key, samples, rows, qb, mode)
                 v["method"], v["after_fix"] = "image_tokens_from_processor", v2
                 if v2["n_mismatch"]:
-                    print(f"  ⚠ vẫn lệch {v2['n_mismatch']} câu -> đo đầy đủ mọi câu (chậm)", flush=True)
+                    print(f"  ⚠ still {v2['n_mismatch']} mismatched questions -> full measurement of every question (slow)", flush=True)
                     full_measure(samples, rows, qb, mode)
                     v["method"] = "full_processor_fallback"
             validation.append(v)
@@ -379,8 +379,8 @@ def run(drive_root: str, out: str, splits: Optional[List[str]] = None) -> Dict[s
             write_csv(os.path.join(out, f"per_sample_{key}_{mode}.csv"), rows)
             s = results[f"{key}|{mode}"]
             print(f"  {key}|{mode}: input p50/p95/max = {s['input_tokens']['p50']:.0f}/{s['input_tokens']['p95']:.0f}/"
-                  f"{s['input_tokens']['max']:.0f} | ảnh p50 {s['image_tokens']['p50']:.0f} | "
-                  f"chặn 512: {s['pct_images_capped_512']}% | kiểm chứng lệch {v['n_mismatch']}/{v['n_checked']}", flush=True)
+                  f"{s['input_tokens']['max']:.0f} | image p50 {s['image_tokens']['p50']:.0f} | "
+                  f"capped at 512: {s['pct_images_capped_512']}% | verification mismatches {v['n_mismatch']}/{v['n_checked']}", flush=True)
     n_chk = sum(v["n_checked"] for v in validation)
     n_bad = sum(v["n_mismatch"] for v in validation if v["method"] == "fast")
     try:
@@ -416,7 +416,7 @@ def _selftest() -> None:
     d = describe([10, 20, 30])
     assert d["min"] == 10 and d["max"] == 30 and d["mean"] == 20 and d["p50"] == 20
 
-    # smart_resize giả kiểu Qwen: làm tròn bội 28 + kẹp số điểm ảnh
+    # fake Qwen-style smart_resize: round to multiples of 28 + clamp the pixel count
     def fake_resize(h, w, mn=CANON_MIN_PIXELS, mx=CANON_MAX_PIXELS, f=28):
         hb, wb = max(f, round(h / f) * f), max(f, round(w / f) * f)
         if hb * wb > mx:
@@ -429,10 +429,10 @@ def _selftest() -> None:
 
     ident = lambda h, w: (h, w)  # noqa: E731
     h, w, n = visual_tokens(364, 644, ident, fake_resize)
-    assert (h, w, n) == (364, 644, 299), (h, w, n)                 # mẫu thật của slide 18 (640×360 -> 299 token)
-    assert visual_tokens(4000, 3000, ident, fake_resize)[2] <= 512  # ảnh lớn bị chặn 512
-    assert visual_tokens(100, 100, ident, fake_resize)[2] >= 256    # ảnh nhỏ nâng lên ≥ 256
-    assert kv_cache_bytes_per_token(36, 2, 128) == 36864            # Qwen2.5-VL-3B: 36 lớp, 2 KV-head, head_dim 128
+    assert (h, w, n) == (364, 644, 299), (h, w, n)                 # the real sample from slide 18 (640×360 -> 299 tokens)
+    assert visual_tokens(4000, 3000, ident, fake_resize)[2] <= 512  # large image capped at 512
+    assert visual_tokens(100, 100, ident, fake_resize)[2] >= 256    # small image raised to ≥ 256
+    assert kv_cache_bytes_per_token(36, 2, 128) == 36864            # Qwen2.5-VL-3B: 36 layers, 2 KV heads, head_dim 128
 
     s = {"question_id": "t1", "question": "biển ghi gì?", "ocr_texts": ["CẤM ĐỖ XE"], "answers": ["cấm đỗ xe"]}
     assert assemble_prompt_parts(s, "zero_shot") == "Câu hỏi: biển ghi gì?"
@@ -459,7 +459,7 @@ def main() -> None:
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--run", action="store_true")
     ap.add_argument("--drive_root", default="/content/drive/MyDrive/ViVQA-VLM")
-    ap.add_argument("--out", default=None, help="mặc định <drive_root>/experiments/W15_token_budget")
+    ap.add_argument("--out", default=None, help="default <drive_root>/experiments/W15_token_budget")
     ap.add_argument("--splits", nargs="*", choices=list(SPLITS), default=None)
     a = ap.parse_args()
     if a.selftest:

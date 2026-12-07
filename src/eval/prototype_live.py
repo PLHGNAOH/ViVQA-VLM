@@ -1,32 +1,32 @@
 """
-prototype_live.py — W13 bước 8: prototype chạy THẬT (OCR trực tiếp + model) có còn đúng số đã báo cáo không,
-nhanh tới đâu, và trả lời ảnh thật ra sao.
+prototype_live.py — W13 step 8: does the prototype running FOR REAL (live OCR + model) still match the reported numbers,
+how fast is it, and how does it answer real photos?
 
-Vấn đề: R-PAR (bước 4–6) kiểm backend với OCR lấy từ CACHE. Giao diện thật thì OCR ảnh trực tiếp, ở tiến trình
-riêng (src/prototype/ocr_worker.py), có thể trên môi trường Paddle khác lúc dựng cache. Nếu OCR trực tiếp đọc khác
-cache thì prompt khác -> câu trả lời của demo có thể khác số trong khoá luận.
+Problem: R-PAR (steps 4–6) checked the backend with OCR taken from the CACHE. The real interface runs OCR live, in a separate
+process (src/prototype/ocr_worker.py), possibly in a different Paddle environment from the one that built the cache. If live OCR reads
+differently from the cache, the prompt differs -> the demo's answers may differ from the numbers in the thesis.
 
-Luật ghi trước (docs/W13/README.md, mục "Bước 8"):
-  R-OCR  : trên mẫu ảnh test (200 ảnh / tập, seed 42), văn bản OCR đưa vào prompt (lines_to_texts, 600 ký tự)
-           của OCR trực tiếp TRÙNG HỆT cache ở ≥ 98% ảnh, từng tập.
-  R-LIVE : câu hỏi của các ảnh đó, chạy đúng đường của giao diện (prepare_image -> Backend.ask, OCR trực tiếp):
-           câu trả lời trùng hệt run eval W11 ở ≥ 97% câu VÀ EM không thấp hơn W11 quá 1,5 điểm, từng tập
-           (bỏ các câu bị detector có/không bắt — đã đánh giá ở R-YB-det).
-Chỉ mô tả: latency p50/p95 (OCR / model / tổng, bỏ 5 câu khởi động), thời gian khởi động, VRAM; ảnh thật của nhóm.
+Pre-registered rules (docs/W13/README.md, section "Step 8"):
+  R-OCR  : on a sample of test images (200 images per set, seed 42), the OCR text entering the prompt (lines_to_texts, 600 characters)
+           from live OCR is IDENTICAL to the cache for ≥ 98% of images, per set.
+  R-LIVE : the questions of those images, run through exactly the interface path (prepare_image -> Backend.ask, live OCR):
+           answers identical to the W11 eval run for ≥ 97% of questions AND EM not more than 1.5 points below W11, per set
+           (excluding questions caught by the yes/no detector — already evaluated in R-YB-det).
+Descriptive only: latency p50/p95 (OCR / model / total, first 5 questions excluded), start-up time, VRAM; the team's real photos.
 
-Chạy (Colab L4, notebook 24):
+Run (Colab L4, notebook 24):
   python -m src.eval.prototype_live --run --drive_root … --adapter … --expect_adapter_sha … --ocr_device gpu
   python -m src.eval.prototype_live --analyze --exp_root … --out …
   python -m src.eval.prototype_live --realphotos --photos_dir … --questions_csv … --adapter … --out …
-Kiểm thử offline: python -m src.eval.prototype_live --selftest
+Offline test: python -m src.eval.prototype_live --selftest
 
-W14 — phiên bản v2 (mặc định; `--version v1` tái lập đúng run W13). Luật ghi trước ở docs/W14/README.md, mục "Bước 3":
-  - giao diện thu nhỏ ảnh > 6.000 px (W13: 2.048 px) -> mọi ảnh dataset đi nguyên file như lúc eval;
-  - OCR cache ViTextVQA so sánh = cache đã sửa EXIF (paddledet_vietocr_exiffix.json);
-  R-OCR v2 : kiểm ĐƯỜNG GIAO DIỆN, tách khỏi sai khác số học giữa GPU: văn bản OCR vào prompt qua giao diện
-             (prepare_image -> tiến trình OCR) TRÙNG HỆT OCR đọc thẳng file gốc bằng CÙNG tiến trình OCR, cùng phiên
-             L4, ở ≥ 98% ảnh từng tập. So với cache (dựng trên T4) chỉ mô tả: % trùng hệt + độ giống chuỗi.
-  R-LIVE v2: như v1, BỎ thêm câu của ảnh có cờ xoay EXIF (giao diện xoay ảnh, eval W11 thì không).
+W14 — version v2 (default; `--version v1` reproduces the W13 run exactly). Pre-registered rules in docs/W14/README.md, section "Step 3":
+  - the interface downscales images > 6,000 px (W13: 2,048 px) -> every dataset image passes as the original file, as in eval;
+  - the ViTextVQA OCR cache used for comparison = the EXIF-fixed cache (paddledet_vietocr_exiffix.json);
+  R-OCR v2 : checks the INTERFACE PATH, separated from numerical differences between GPUs: the OCR text entering the prompt through the interface
+             (prepare_image -> OCR process) is IDENTICAL to OCR reading the original file directly with the SAME OCR process, in the same
+             L4 session, for ≥ 98% of images per set. The comparison with the cache (built on a T4) is descriptive only: % identical + string similarity.
+  R-LIVE v2: as in v1, ALSO excluding questions on images with an EXIF rotation flag (the interface rotates them, the W11 eval did not).
 """
 from __future__ import annotations
 
@@ -56,15 +56,15 @@ LIVE_VERSION = VERSIONS[DEFAULT_VERSION]["live"]
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATASETS = ("vivqa", "vitextvqa_official")
 SAMPLE_SEED = 42
-N_IMAGES = 200                 # ảnh / tập
+N_IMAGES = 200                 # images / set
 OCR_IDENTICAL_MIN = 0.98       # R-OCR
 ANSWER_IDENTICAL_MIN = 0.97    # R-LIVE
-EM_DROP_MAX = 1.5              # R-LIVE (điểm EM, như δ W11)
-WARMUP = 5                     # bỏ 5 câu đầu khỏi thống kê latency
+EM_DROP_MAX = 1.5              # R-LIVE (EM points, like δ in W11)
+WARMUP = 5                     # exclude the first 5 questions from the latency statistics
 LIVE_RUN = VERSIONS[DEFAULT_VERSION]["run"]
 OUT_NAME = VERSIONS[DEFAULT_VERSION]["out"]
 REAL_RUN = VERSIONS[DEFAULT_VERSION]["real"]
-DIRECT_OCR_FILE = "direct_ocr.json"   # v2: OCR đọc thẳng file gốc, cùng tiến trình OCR với giao diện
+DIRECT_OCR_FILE = "direct_ocr.json"   # v2: OCR reads the original file directly, in the same OCR process as the interface
 
 
 def _log(msg: str) -> None:
@@ -80,10 +80,10 @@ def _write_json(path: str, obj: Any) -> None:
 
 
 # =============================================================================
-# 1) MẪU (tất định theo seed — ghi trước bằng code)
+# 1) SAMPLE (deterministic by seed — pre-registered in code)
 # =============================================================================
 def build_sample(samples: List[Dict[str, Any]], n_images: int = N_IMAGES, seed: int = SAMPLE_SEED) -> List[Dict[str, Any]]:
-    """n_images ảnh (sắp tên, random.Random(seed).shuffle, lấy đầu) -> MỌI câu hỏi của các ảnh đó, giữ thứ tự gốc."""
+    """n_images images (sorted by name, random.Random(seed).shuffle, take the first) -> ALL questions of those images, original order kept."""
     imgs = sorted({s["image"] for s in samples})
     random.Random(seed).shuffle(imgs)
     keep = set(imgs[:n_images])
@@ -95,12 +95,12 @@ def sample_id_hash(sample: List[Dict[str, Any]]) -> str:
 
 
 # =============================================================================
-# 2) CHẠY TRỰC TIẾP (đúng đường của giao diện)
+# 2) LIVE RUN (exactly the interface path)
 # =============================================================================
 def run_items(items: List[Dict[str, Any]], ask: Callable[[str, str], Dict[str, Any]], out_jsonl: str,
               tmp_dir: str, max_side: Optional[int] = None) -> List[Dict[str, Any]]:
-    """Mỗi item {question_id, dataset, image, image_path, question, answers?} -> prepare_image -> ask.
-    Ghi nối tiếp từng dòng (resume: bỏ câu đã có)."""
+    """Each item {question_id, dataset, image, image_path, question, answers?} -> prepare_image -> ask.
+    Appends line by line (resume: skips questions already done)."""
     from src.prototype.app import prepare_image
     done = {}
     if os.path.exists(out_jsonl):
@@ -110,7 +110,7 @@ def run_items(items: List[Dict[str, Any]], ask: Callable[[str, str], Dict[str, A
                     r = json.loads(line)
                     done[(r["dataset"], r["question_id"])] = r
     todo = [it for it in items if (it["dataset"], it["question_id"]) not in done]
-    _log(f"[live] {len(items)} câu | đã có {len(done)} | còn {len(todo)}")
+    _log(f"[live] {len(items)} questions | done {len(done)} | left {len(todo)}")
     os.makedirs(os.path.dirname(out_jsonl) or ".", exist_ok=True)
     with open(out_jsonl, "a", encoding="utf-8") as f:
         for k, it in enumerate(todo):
@@ -138,7 +138,7 @@ def run_items(items: List[Dict[str, Any]], ask: Callable[[str, str], Dict[str, A
 
 
 def gpu_memory_snapshot() -> Dict[str, Any]:
-    """VRAM theo tiến trình (nvidia-smi) — gồm cả tiến trình OCR con."""
+    """Per-process VRAM (nvidia-smi) — including the OCR child process."""
     try:
         out = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
                              capture_output=True, text=True, timeout=20).stdout
@@ -158,22 +158,22 @@ def run_live(drive_root: str, adapter: str, expect_adapter_sha: Optional[str], o
     V = VERSIONS[version]
     exp_root = exp_root or os.path.join(drive_root, "experiments")
     out_dir = os.path.join(exp_root, V["run"])
-    os.makedirs(out_dir, exist_ok=True)                   # notebook 24 lần 1: thiếu dòng này -> lỗi mở log OCR
+    os.makedirs(out_dir, exist_ok=True)                   # notebook 24, first attempt: this line was missing -> error opening the OCR log
     items, sample_info = [], {}
     for ds in DATASETS:
         data_file = os.path.join(drive_root, DATA_REL[ds])
         samples = load_vivqa(data_file, image_dir=prepare_images(ds, drive_root))
-        for s in samples:                                   # tên ảnh = khoá OCR cache (như prototype_check)
+        for s in samples:                                   # image name = OCR cache key (as in prototype_check)
             s["image"] = os.path.basename(s["image_path"])
         smp = build_sample(samples, n_images)
         miss = [s["image_path"] for s in smp if not os.path.exists(s["image_path"])]
         if miss:
-            raise FileNotFoundError(f"{len(miss)} ảnh thiếu, vd {miss[0]}")
+            raise FileNotFoundError(f"{len(miss)} images missing, e.g. {miss[0]}")
         sample_info[ds] = {"n_images": len({s['image'] for s in smp}), "n_questions": len(smp),
                            "question_ids_sha256": sample_id_hash(smp), "data_file": DATA_REL[ds]}
         items += [{"dataset": ds, "question_id": s["question_id"], "image": s["image"], "image_path": s["image_path"],
                    "question": s["question"], "answers": s.get("answers")} for s in smp]
-    _log(f"[live] mẫu: {json.dumps(sample_info, ensure_ascii=False)}")
+    _log(f"[live] sample: {json.dumps(sample_info, ensure_ascii=False)}")
     st, ocr_cfg = load_ui_settings(), load_ocr_selection()
     if torch.cuda.is_available():
         torch.cuda.reset_peak_memory_stats()
@@ -181,7 +181,7 @@ def run_live(drive_root: str, adapter: str, expect_adapter_sha: Optional[str], o
     backend, client, start = make_real_backend(adapter, config, st, ocr_cfg, ocr_device=ocr_device,
                                                ocr_log=os.path.join(out_dir, "ocr_worker.log"),
                                                expect_adapter_sha=expect_adapter_sha)
-    _log(f"[live] khởi động {time.time() - t0:.1f} s | OCR {json.dumps(start['ocr_check'], ensure_ascii=False)}")
+    _log(f"[live] startup {time.time() - t0:.1f} s | OCR {json.dumps(start['ocr_check'], ensure_ascii=False)}")
     try:
         t1 = time.time()
         recs = run_items(items, backend.ask, os.path.join(out_dir, "records.jsonl"), os.path.join(out_dir, "_tmp"),
@@ -192,14 +192,14 @@ def run_live(drive_root: str, adapter: str, expect_adapter_sha: Optional[str], o
             direct = json.load(open(direct_path, encoding="utf-8")) if os.path.exists(direct_path) else {}
             todo = {(it["dataset"], os.path.basename(it["image_path"])): it["image_path"] for it in items}
             todo = {k: p for k, p in todo.items() if k[1] not in direct.get(k[0], {})}
-            _log(f"[live] OCR đọc thẳng file gốc: còn {len(todo)} ảnh")
+            _log(f"[live] OCR reading the original files directly: {len(todo)} images left")
             from src.data.ocr import lines_to_texts
             for i, ((ds, key), path) in enumerate(sorted(todo.items()), 1):
                 direct.setdefault(ds, {})[key] = lines_to_texts({"lines": client.lines(path)}, ocr_cfg["max_chars"],
                                                                 ocr_cfg["min_conf"])[0]
                 if i % 50 == 0 or i == len(todo):
                     _write_json(direct_path, direct)
-                    _log(f"[live] OCR thẳng {i}/{len(todo)}")
+                    _log(f"[live] direct OCR {i}/{len(todo)}")
     finally:
         client.close()
     import transformers
@@ -212,12 +212,12 @@ def run_live(drive_root: str, adapter: str, expect_adapter_sha: Optional[str], o
             "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
             "versions": {"torch": torch.__version__, "transformers": transformers.__version__}}
     _write_json(os.path.join(out_dir, "meta.json"), meta)
-    _log(f"== xong {len(recs)} câu | {meta['sec_run'] / 60:.1f} phút")
+    _log(f"== done {len(recs)} questions | {meta['sec_run'] / 60:.1f} min")
     return {"meta": meta, "records": recs}
 
 
 # =============================================================================
-# 3) PHÂN TÍCH (hàm thuần)
+# 3) ANALYSIS (pure functions)
 # =============================================================================
 def percentile(vals: Sequence[float], q: float) -> Optional[float]:
     v = sorted(x for x in vals if isinstance(x, (int, float)))
@@ -229,7 +229,7 @@ def percentile(vals: Sequence[float], q: float) -> Optional[float]:
 
 
 def text_similarity(a: Optional[List[str]], b: Optional[List[str]]) -> float:
-    """Độ giống (difflib ratio) của 2 văn bản OCR vào prompt (ghép ' | '). Cả hai rỗng = 1; một bên rỗng = 0."""
+    """Similarity (difflib ratio) of the 2 OCR texts fed into the prompt (joined with ' | '). Both empty = 1; one empty = 0."""
     import difflib
     sa, sb = " | ".join(a or []), " | ".join(b or [])
     if not sa and not sb:
@@ -241,7 +241,7 @@ def text_similarity(a: Optional[List[str]], b: Optional[List[str]]) -> float:
 
 def ocr_agreement(recs: List[Dict[str, Any]], cache_texts: Dict[str, List[str]],
                   sim_min: Optional[float] = None) -> Dict[str, Any]:
-    """Theo ẢNH: văn bản OCR vào prompt của OCR trực tiếp (câu đầu của ảnh) == cache? (v2: thêm độ giống)"""
+    """Per IMAGE: OCR text in the prompt of direct OCR (first question of the image) == cache? (v2: adds similarity)"""
     first, rot = {}, {}
     for r in recs:
         first.setdefault(r.get("cache_key", r["image"]), r["ocr_texts"])
@@ -269,7 +269,7 @@ def answer_agreement(recs: List[Dict[str, Any]], ref_preds: Dict[str, str],
     skipped_rot = len(no_yn) - len(kept)
     miss = [r["question_id"] for r in kept if r["question_id"] not in ref_preds]
     if miss:
-        raise ValueError(f"{len(miss)} câu không có trong run W11, vd {miss[0]}")
+        raise ValueError(f"{len(miss)} questions are not in the W11 run, e.g. {miss[0]}")
     bad = [{"question_id": r["question_id"], "live": r["prediction"], "w11": ref_preds[r["question_id"]]}
            for r in kept if r["prediction"].strip() != str(ref_preds[r["question_id"]]).strip()]
     em_live = 100 * sum(exact_match(r["prediction"], r["answers"]) for r in kept) / max(len(kept), 1)
@@ -291,7 +291,7 @@ def latency(recs: List[Dict[str, Any]], warmup: int = WARMUP) -> Dict[str, Any]:
 
 def verdicts(ocr: Dict[str, Dict[str, Any]], ans: Dict[str, Dict[str, Any]],
              pipeline: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, str]:
-    """v1: R-OCR = giao diện vs cache. v2 (truyền `pipeline`): R-OCR = giao diện vs OCR đọc thẳng file, cùng phiên."""
+    """v1: R-OCR = interface vs cache. v2 (pass `pipeline`): R-OCR = interface vs OCR reading the file directly, same session."""
     base = pipeline if pipeline is not None else ocr
     r_ocr = all(base[d]["identical"] >= OCR_IDENTICAL_MIN for d in base)
     r_live = all(ans[d]["identical"] >= ANSWER_IDENTICAL_MIN and ans[d]["em_delta"] >= -EM_DROP_MAX for d in ans)
@@ -308,7 +308,7 @@ def analyze(exp_root: str, drive_root: str, out: str, version: str = DEFAULT_VER
     recs = [json.loads(l) for l in open(os.path.join(run_dir, "records.jsonl"), encoding="utf-8") if l.strip()]
     want = sum(meta["sample"][d]["n_questions"] for d in DATASETS)
     if len(recs) != want:
-        raise ValueError(f"records.jsonl có {len(recs)} câu, mẫu cần {want} -> chạy --run lại (tự chạy tiếp)")
+        raise ValueError(f"records.jsonl has {len(recs)} questions, the sample needs {want} -> run --run again (it resumes)")
     sel = load_ocr_selection()
     res: Dict[str, Any] = {"live": V["live"], "version": version,
                            "rules": {"n_images": meta["n_images_per_dataset"], "seed": SAMPLE_SEED,
@@ -329,7 +329,7 @@ def analyze(exp_root: str, drive_root: str, out: str, version: str = DEFAULT_VER
             direct = json.load(open(os.path.join(run_dir, DIRECT_OCR_FILE), encoding="utf-8"))
             miss = [r["cache_key"] for r in rr if r["cache_key"] not in direct.get(ds, {})]
             if miss:
-                raise ValueError(f"{DIRECT_OCR_FILE} thiếu {len(miss)} ảnh {ds} -> chạy --run lại (tự chạy tiếp)")
+                raise ValueError(f"{DIRECT_OCR_FILE} is missing {len(miss)} {ds} images -> run --run again (it resumes)")
             res.setdefault("ocr_pipeline", {})[ds] = ocr_agreement(rr, direct[ds], V["ocr_sim_min"])
         preds = json.load(open(os.path.join(exp_root, REF_RUN[ds], "predictions.json"), encoding="utf-8"))
         res["answers"][ds] = answer_agreement(rr, {p["question_id"]: p["prediction"] for p in preds}, V["exclude_rotated"])
@@ -401,21 +401,21 @@ def report(res: Dict[str, Any]) -> str:
 
 
 # =============================================================================
-# 4) ẢNH THẬT CỦA NHÓM (chỉ mô tả; không commit ảnh)
+# 4) THE TEAM'S REAL PHOTOS (descriptive only; photos are not committed)
 # =============================================================================
 COLS = {"image": ("anh", "ảnh", "image"), "question": ("cau_hoi", "câu hỏi", "question"),
         "gold": ("dap_an", "đáp án", "gold", "answer")}
 
 
 def read_questions_csv(path: str) -> List[Dict[str, Any]]:
-    """CSV (Excel 'CSV UTF-8', dấu phân cách ',' hoặc ';') cột anh, cau_hoi, [dap_an]. Đáp án nhiều cách viết: tách bằng '|'."""
+    """CSV (Excel 'CSV UTF-8', separator ',' or ';') with columns anh (image), cau_hoi (question), [dap_an] (answer). Several answer spellings: separate with '|'."""
     with open(path, encoding="utf-8-sig", newline="") as f:
         text = f.read()
     head = text.splitlines()[0] if text.strip() else ""
     delim = ";" if head.count(";") > head.count(",") else ","
     rows = list(csv.DictReader(text.splitlines(), delimiter=delim))
     if not rows:
-        raise ValueError("file câu hỏi rỗng")
+        raise ValueError("empty question file")
 
     def col(name):
         keys = {k.strip().lower(): k for k in rows[0].keys() if k}
@@ -425,14 +425,14 @@ def read_questions_csv(path: str) -> List[Dict[str, Any]]:
         return None
     ci, cq, cg = col("image"), col("question"), col("gold")
     if not ci or not cq:
-        raise ValueError(f"CSV cần cột 'anh' và 'cau_hoi' (đang có {list(rows[0].keys())})")
+        raise ValueError(f"The CSV needs columns 'anh' and 'cau_hoi' (found {list(rows[0].keys())})")
     out = []
     for i, r in enumerate(rows, 1):
         im, q = (r.get(ci) or "").strip(), (r.get(cq) or "").strip()
         if not im and not q:
             continue
         if not im or not q:
-            raise ValueError(f"dòng {i + 1}: thiếu ảnh hoặc câu hỏi")
+            raise ValueError(f"row {i + 1}: missing image or question")
         gold = [g.strip() for g in (r.get(cg) or "").split("|") if g.strip()] if cg else []
         out.append({"question_id": f"real_{i:03d}", "image": im, "question": q, "answers": gold or None})
     return out
@@ -448,7 +448,7 @@ def run_realphotos(photos_dir: str, questions_csv: str, adapter: str, expect_ada
         q["image_path"] = os.path.join(photos_dir, q["image"])
         q["dataset"] = "real"
         if not os.path.exists(q["image_path"]):
-            raise FileNotFoundError(f"không thấy ảnh {q['image']} trong {photos_dir}")
+            raise FileNotFoundError(f"image {q['image']} not found in {photos_dir}")
     st, ocr_cfg = load_ui_settings(), load_ocr_selection()
     backend, client, start = make_real_backend(adapter, config, st, ocr_cfg, ocr_device=ocr_device,
                                                ocr_log=os.path.join(out, "ocr_worker.log"),
@@ -481,18 +481,18 @@ def run_realphotos(photos_dir: str, questions_csv: str, adapter: str, expect_ada
 
 
 # =============================================================================
-# 5) KIỂM THỬ OFFLINE
+# 5) OFFLINE TESTS
 # =============================================================================
 def _selftest() -> None:
     import tempfile
     from PIL import Image
     tmp = tempfile.mkdtemp(prefix="vvlive_")
-    # (1) mẫu tất định, lấy MỌI câu của ảnh được chọn
+    # (1) deterministic sample, take ALL questions of the selected images
     smp = [{"question_id": f"q{i}", "image": f"im{i // 2}.jpg", "question": "x"} for i in range(40)]
     a, b = build_sample(smp, 5), build_sample(list(smp), 5)
     assert a == b and len({s["image"] for s in a}) == 5 and len(a) == 10
     assert sample_id_hash(a) == sample_id_hash(b) and build_sample(smp, 5, seed=1) != a
-    # (2) chạy qua đường giao diện với ask giả + resume
+    # (2) run through the interface path with a fake ask + resume
     p = os.path.join(tmp, "a.jpg")
     Image.new("RGB", (64, 48), "white").save(p)
     calls = []
@@ -506,16 +506,16 @@ def _selftest() -> None:
     out = os.path.join(tmp, "r", "records.jsonl")
     run_items(items[:5], ask, out, os.path.join(tmp, "t"))
     recs = run_items(items, ask, out, os.path.join(tmp, "t"))
-    assert len(calls) == 8 and len(recs) == 8 and all(c == p for c in calls)      # resume + ảnh đi nguyên file
+    assert len(calls) == 8 and len(recs) == 8 and all(c == p for c in calls)      # resume + images passed as the original file
     assert recs[0]["image_untouched"] and recs[0]["n_ocr_lines"] == 1
-    # (3) so OCR, so câu trả lời (bỏ câu có/không), latency, phán quyết
+    # (3) compare OCR, compare answers (excluding yes/no questions), latency, verdict
     o = ocr_agreement(recs, {"a.jpg": ["ABC"]})
     assert o["identical"] == 1.0 and ocr_agreement(recs, {"a.jpg": ["ABD"]})["n_diff"] == 1
     ref = {f"t{i}": "đỏ" for i in range(8)}
     an = answer_agreement(recs, ref)
     assert an["skipped_yesno"] == 4 and an["n"] == 4 and an["identical"] == 1.0 and an["em_delta"] == 0
     an2 = answer_agreement(recs, {**ref, "t1": "xanh"})
-    assert an2["n_mismatch"] == 1 and abs(an2["em_delta"] - 25.0) < 1e-9          # W11 sai, live đúng -> Δ +25
+    assert an2["n_mismatch"] == 1 and abs(an2["em_delta"] - 25.0) < 1e-9          # W11 wrong, live correct -> Δ +25
     lat = latency(recs, 2)
     assert lat["n"] == 6 and lat["sec_total"]["p50"] == 0.6 and percentile([1, 2, 3, 4], .5) == 2.5
     good = {"vivqa": {"identical": 0.99}, "vitextvqa_official": {"identical": 0.98}}
@@ -524,7 +524,7 @@ def _selftest() -> None:
     assert verdicts({**good, "vivqa": {"identical": 0.979}}, ga)["R-OCR"] == "KHÔNG ĐẠT"
     assert verdicts(good, {**ga, "vivqa": {"identical": 0.99, "em_delta": -1.6}})["R-LIVE"] == "KHÔNG ĐẠT"
     assert verdicts(good, {**ga, "vivqa": {"identical": 0.96, "em_delta": 0.0}})["R-LIVE"] == "KHÔNG ĐẠT"
-    # (4) CSV ảnh thật: Excel ';' + BOM + đáp án nhiều cách viết; dấu ',' ; thiếu cột -> lỗi rõ
+    # (4) real-photo CSV: Excel ';' + BOM + several answer spellings; ',' separator; missing column -> clear error
     c1 = os.path.join(tmp, "q1.csv")
     with open(c1, "w", encoding="utf-8-sig") as f:
         f.write("anh;cau_hoi;dap_an\nphoto 1.jpg;quán này tên gì?;phở hà nội|phở hà nội 24\nb.jpg;màu gì;\n;;\n")
@@ -540,10 +540,10 @@ def _selftest() -> None:
         f.write("ten,noi_dung\na.jpg,x\n")
     try:
         read_questions_csv(c3)
-        raise AssertionError("thiếu cột phải báo lỗi")
+        raise AssertionError("a missing column must raise an error")
     except ValueError as e:
         assert "anh" in str(e)
-    # (5) báo cáo dựng được
+    # (5) the report can be built
     res = {"meta": {"ocr_device": "gpu", "startup": {"ocr_check": {"ok": True, "device_note": None}, "sec_start_ocr": 30.0,
                                                      "sec_start_total": 95.0},
                     "gpu": "NVIDIA L4", "peak_vram_gb_main": 2.6, "gpu_memory_end": {"total_mib": 5000}},
@@ -551,7 +551,7 @@ def _selftest() -> None:
            "n_untouched_images": 8, "verdicts": verdicts({"vivqa": o}, {"vivqa": an})}
     md = report(res)
     assert "R-OCR: ĐẠT" in md and "R-LIVE: ĐẠT" in md and "0,60" in md
-    # (6) W14 v2: ngưỡng ảnh, độ giống OCR, bỏ ảnh xoay khỏi R-LIVE, phán quyết 2 mức
+    # (6) W14 v2: image threshold, OCR similarity, rotated images excluded from R-LIVE, two-level verdict
     assert VERSIONS["v1"]["max_side"] == 2048 and VERSIONS["v2"]["max_side"] == 6000 and DEFAULT_VERSION == "v2"
     from src.prototype.app import MAX_SIDE, MAX_SIDE_W13
     assert (MAX_SIDE, MAX_SIDE_W13) == (VERSIONS["v2"]["max_side"], VERSIONS["v1"]["max_side"])
@@ -570,16 +570,16 @@ def _selftest() -> None:
     assert text_similarity(["A"], []) == 0.0
     recs_v2 = [dict(r, cache_key=f"im{i}.jpg", rotated=(i == 0)) for i, r in enumerate(recs)]
     ct = {f"im{i}.jpg": ["ABC"] for i in range(8)}
-    ct["im1.jpg"] = ["ABD"]                               # lệch nhẹ (giống 0,67) -> dưới 0,9
+    ct["im1.jpg"] = ["ABD"]                               # slight difference (similarity 0.67) -> below 0.9
     o2 = ocr_agreement(recs_v2, ct, 0.9)
     assert o2["n_diff"] == 1 and o2["n_below_sim"] == 1 and abs(o2["similar"] - 7 / 8) < 1e-9
     an3 = answer_agreement(recs_v2, ref, exclude_rotated=True)
-    assert an3["skipped_rotated"] == 0 and an3["skipped_yesno"] == 4             # ảnh xoay (t0) là câu có/không
+    assert an3["skipped_rotated"] == 0 and an3["skipped_yesno"] == 4             # the rotated image (t0) is a yes/no question
     recs_rot = [dict(r, rotated=(r["question_id"] == "t1")) for r in recs]
     an4 = answer_agreement(recs_rot, {**ref, "t1": "xanh"}, exclude_rotated=True)
     assert an4["skipped_rotated"] == 1 and an4["n"] == 3 and an4["n_mismatch"] == 0
-    oc = {"vivqa": {"identical": 1.0}, "vitextvqa_official": {"identical": 0.96}}        # lệch cache (khác GPU)
-    pipe = {"vivqa": {"identical": 1.0}, "vitextvqa_official": {"identical": 0.99}}      # giao diện = đọc thẳng
+    oc = {"vivqa": {"identical": 1.0}, "vitextvqa_official": {"identical": 0.96}}        # cache mismatch (different GPU)
+    pipe = {"vivqa": {"identical": 1.0}, "vitextvqa_official": {"identical": 0.99}}      # interface = read directly
     assert verdicts(oc, ga)["R-OCR"] == "KHÔNG ĐẠT" and verdicts(oc, ga, pipe)["R-OCR"] == "ĐẠT"
     assert verdicts(oc, ga, {**pipe, "vivqa": {"identical": 0.97}})["R-OCR"] == "KHÔNG ĐẠT"
     md2 = report({**res, "version": "v2", "ocr": {"vitextvqa_official": o2},
@@ -587,8 +587,8 @@ def _selftest() -> None:
                   "verdicts": verdicts({"vitextvqa_official": o2}, {"vivqa": an}, {"vitextvqa_official": {"identical": 1.0}}),
                   "n_rotated_records": 1, "n_resized_records": 0})
     assert "W14 bước 3" in md2 and "Độ giống" in md2 and "đọc thẳng" in md2 and "R-OCR: ĐẠT" in md2
-    print("✅ selftest prototype_live OK (mẫu tất định, đường giao diện + resume, R-OCR, R-LIVE bỏ câu có/không, "
-          "latency, CSV ảnh thật, báo cáo, v2: ngưỡng 6000 px, độ giống OCR, bỏ ảnh xoay, R-OCR theo đường giao diện)")
+    print("✅ selftest prototype_live OK (deterministic sample, interface path + resume, R-OCR, R-LIVE skips yes/no questions, "
+          "latency, real-photo CSV, report, v2: 6000 px threshold, OCR similarity, rotated images skipped, R-OCR via the interface path)")
 
 
 def main() -> None:
@@ -608,7 +608,7 @@ def main() -> None:
     ap.add_argument("--photos_dir")
     ap.add_argument("--questions_csv")
     ap.add_argument("--version", default=DEFAULT_VERSION, choices=sorted(VERSIONS),
-                    help="v2 (W14, mặc định) | v1 (tái lập đúng run W13)")
+                    help="v2 (W14, default) | v1 (exact reproduction of the W13 run)")
     a = ap.parse_args()
     V = VERSIONS[a.version]
     exp_root = a.exp_root or os.path.join(a.drive_root, "experiments")
@@ -616,7 +616,7 @@ def main() -> None:
         _selftest()
     elif a.run:
         if a.n_images != N_IMAGES:
-            raise SystemExit(f"--n_images khác {N_IMAGES} = không phải run của luật")
+            raise SystemExit(f"--n_images other than {N_IMAGES} = not a run under the rule")
         run_live(a.drive_root, a.adapter, a.expect_adapter_sha, a.ocr_device, exp_root, a.config, version=a.version)
     elif a.analyze:
         analyze(exp_root, a.drive_root, a.out or os.path.join(exp_root, V["out"]), version=a.version)

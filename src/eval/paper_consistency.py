@@ -1,31 +1,31 @@
 """
-paper_consistency.py — Đặt kết quả của nhóm cạnh số CÔNG BỐ của paper ViTextVQA, có tính sai số mẫu.
+paper_consistency.py — Places the team's results next to the PUBLISHED numbers of the ViTextVQA paper, taking sampling error into account.
 
-Vấn đề: so một con số của nhóm với một con số trong paper bằng mắt ("28,8 gần 28,0 -> khớp") là không
-đủ: con số của paper cũng là một ƯỚC LƯỢNG, có sai số. Bảng 7 của paper ViTextVQA chỉ chấm trên 100 câu
-test chọn ngẫu nhiên, nên sai số chuẩn của EM khoảng 4,5 điểm (khoảng tin cậy 95% rộng khoảng ±9 điểm).
-Script này làm phép so sánh có kiểm soát sai số, với luật CHỐT TRƯỚC khi chạy:
+Problem: comparing one of our numbers with one number in the paper by eye ("28.8 is close to 28.0 -> consistent") is not
+enough: the paper's number is also an ESTIMATE with an error. Table 7 of the ViTextVQA paper scores only 100 randomly chosen
+test questions, so the standard error of EM is about 4.5 points (a 95% confidence interval about ±9 points wide).
+This script makes error-controlled comparisons, with rules FIXED BEFORE running:
 
-  (1) consistency_vs_paper — R1 (Qwen2-VL-7B zero-shot) so với Bảng 7 (n=100):
-      z = (ours - paper) / sqrt(s^2/100 + s^2/n_ours), s = độ lệch chuẩn từng câu của run nhóm.
-      |z| <= 1,96 -> "NHẤT QUÁN với paper" (không bác bỏ được là cùng một mức); ngược lại -> "LỆCH".
-      Ghi kèm "độ lệch nhỏ nhất phát hiện được" (MDE) để không đọc "nhất quán" thành "chứng minh giống nhau".
-  (2) claim_vs_published — B1/B2 full test (10.028 câu) so với ViTextBLIP-2 (Bảng 6, full test):
-      CI95 bootstrap của nhóm nằm TRỌN trên số công bố -> "CAO HƠN"; trọn dưới -> "THẤP HƠN";
-      còn lại -> "KHÔNG PHÂN BIỆT ĐƯỢC". Số công bố coi như cố định (paper không công bố sai số).
+  (1) consistency_vs_paper — R1 (Qwen2-VL-7B zero-shot) vs Table 7 (n=100):
+      z = (ours - paper) / sqrt(s^2/100 + s^2/n_ours), s = per-question standard deviation of our run.
+      |z| <= 1.96 -> "CONSISTENT with the paper" (cannot reject that they are the same level); otherwise -> "DIFFERENT".
+      The "minimum detectable effect" (MDE) is reported too, so "consistent" is not read as "proven identical".
+  (2) claim_vs_published — B1/B2 full test (10,028 questions) vs ViTextBLIP-2 (Table 6, full test):
+      our bootstrap CI95 lies ENTIRELY above the published number -> "HIGHER"; entirely below -> "LOWER";
+      otherwise -> "INDISTINGUISHABLE". The published number is treated as fixed (the paper reports no error).
 
-Giới hạn (phải ghi trong báo cáo): paper KHÔNG công bố prompt, checkpoint, cách chuẩn hoá khi tính EM/F1.
-F1 của nhóm là token-F1 trên chuỗi đã chuẩn hoá bằng normalize_vi (NFC, chữ thường, bỏ dấu câu, giữ dấu
-thanh). Khác cách chuẩn hoá có thể dịch chuyển vài điểm -> mọi kết luận ở đây là "trong phạm vi sai số mẫu,
-với giả định cách chấm tương đương".
+Limitations (must be stated in the report): the paper does NOT publish its prompt, checkpoint or normalisation for EM/F1.
+Our F1 is token-F1 on strings normalised with normalize_vi (NFC, lower case, punctuation removed, tone marks
+kept). A different normalisation can shift results by a few points -> every conclusion here means "within sampling error,
+assuming an equivalent scoring method".
 
-Nguồn: Nguyen Q.V. et al., "ViTextVQA: A Large-Scale Visual Question Answering Dataset for Evaluating
+Source: Nguyen Q.V. et al., "ViTextVQA: A Large-Scale Visual Question Answering Dataset for Evaluating
 Vietnamese Text Comprehension in Images", Expert Systems with Applications (2025), arXiv:2404.10652v5 —
-Bảng 6 (ViTextBLIP-2, full test) và Bảng 7 (100 câu test ngẫu nhiên, zero-shot).
+Table 6 (ViTextBLIP-2, full test) and Table 7 (100 random test questions, zero-shot).
 
-Chạy:  python -m src.eval.paper_consistency --run experiments/<run> --mode table7
+Run:   python -m src.eval.paper_consistency --run experiments/<run> --mode table7
        python -m src.eval.paper_consistency --run experiments/<run> --mode vitextblip2
-Kiểm thử: python -m src.eval.paper_consistency --selftest
+Test:  python -m src.eval.paper_consistency --selftest
 """
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ Z95 = 1.959964
 
 
 def per_sample_scores(records: List[Dict[str, Any]]) -> Dict[str, List[float]]:
-    """EM và token-F1 từng câu (0..1), dùng đúng metric của pipeline nhóm."""
+    """Per-question EM and token-F1 (0..1), using exactly the team pipeline's metric."""
     return {"em": [exact_match(r["prediction"], r["answers"]) for r in records],
             "f1": [token_f1(r["prediction"], r["answers"]) for r in records]}
 
@@ -64,7 +64,7 @@ def _mean_sd(xs: List[float]):
 
 
 def consistency_vs_paper(scores: List[float], paper_pct: float, paper_n: int) -> Dict[str, Any]:
-    """Luật (1). scores: điểm từng câu 0..1 của nhóm; paper_pct: số công bố (%) trên paper_n câu."""
+    """Rule (1). scores: per-question scores 0..1 of the group; paper_pct: published figure (%) over paper_n questions."""
     n = len(scores)
     m, s = _mean_sd(scores)
     se_diff = s * math.sqrt(1.0 / paper_n + 1.0 / n)
@@ -79,12 +79,12 @@ def consistency_vs_paper(scores: List[float], paper_pct: float, paper_n: int) ->
 
 
 def bootstrap_ci(scores: List[float], n_boot: int = 10_000, seed: int = 42) -> List[float]:
-    """CI95 percentile của trung bình (0..1). Dùng numpy (Colab có sẵn)."""
+    """Percentile CI95 of the mean (0..1). Uses numpy (available on Colab)."""
     import numpy as np
     a = np.asarray(scores, dtype=float)
     rng = np.random.default_rng(seed)
     means = np.empty(n_boot)
-    for i in range(0, n_boot, 500):                       # theo khối: đỡ tốn RAM với 10.028 câu
+    for i in range(0, n_boot, 500):                       # in blocks: saves RAM with 10,028 questions
         k = min(500, n_boot - i)
         means[i:i + k] = a[rng.integers(0, len(a), size=(k, len(a)))].mean(axis=1)
     lo, hi = np.percentile(means, [2.5, 97.5])
@@ -92,7 +92,7 @@ def bootstrap_ci(scores: List[float], n_boot: int = 10_000, seed: int = 42) -> L
 
 
 def claim_vs_published(scores: List[float], published_pct: float, n_boot: int = 10_000) -> Dict[str, Any]:
-    """Luật (2)."""
+    """Rule (2)."""
     m = sum(scores) / len(scores)
     lo, hi = bootstrap_ci(scores, n_boot=n_boot)
     if 100 * lo > published_pct:
@@ -125,19 +125,19 @@ def vitextblip2_report(records: List[Dict[str, Any]], n_boot: int = 10_000) -> D
 
 
 def _selftest() -> None:
-    # (1) 2.000 câu EM = 28,8% so với paper 28,0% trên 100 câu -> nhất quán; MDE khoảng 9 điểm
+    # (1) 2,000 questions EM = 28.8% vs paper 28.0% on 100 questions -> consistent; MDE about 9 points
     sc = [1.0] * 576 + [0.0] * 1424
     r = consistency_vs_paper(sc, 28.0, 100)
     assert r["ours_pct"] == 28.8 and r["verdict"].startswith("NHẤT QUÁN"), r
     assert 8.5 < r["min_detectable_diff_points"] < 9.5, r
     assert r["paper_ci95_pct"][0] < 20 and r["paper_ci95_pct"][1] > 36, r
-    # EM 45% -> lệch 17 điểm -> LỆCH
+    # EM 45% -> 17-point gap -> MISMATCH
     assert consistency_vs_paper([1.0] * 900 + [0.0] * 1100, 28.0, 100)["verdict"].startswith("LỆCH")
-    # (2) 10.028 câu EM 30% vs 25,48 -> CAO HƠN; 25,6% -> không phân biệt được; 20% -> THẤP HƠN
+    # (2) 10,028 questions EM 30% vs 25.48 -> HIGHER; 25.6% -> indistinguishable; 20% -> LOWER
     for k, want in [(3008, "CAO HƠN"), (2567, "KHÔNG PHÂN BIỆT"), (2006, "THẤP HƠN")]:
         got = claim_vs_published([1.0] * k + [0.0] * (10028 - k), 25.48, n_boot=2000)["verdict"]
         assert got.startswith(want), (k, got)
-    # báo cáo đầy đủ chạy được trên bản ghi dự đoán
+    # the full report runs on the prediction records
     recs = [{"prediction": "Hà Nội", "answers": ["hà nội"]}, {"prediction": "chợ lớn", "answers": ["chợ"]},
             {"prediction": "x", "answers": ["y"]}] * 40
     t7 = table7_report(recs)
@@ -147,8 +147,8 @@ def _selftest() -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="So kết quả nhóm với số công bố của paper ViTextVQA, có tính sai số.")
-    ap.add_argument("--run", help="Thư mục run có predictions.json")
+    ap = argparse.ArgumentParser(description="Compare the team's results with the published figures of the ViTextVQA paper, accounting for error margins.")
+    ap.add_argument("--run", help="Run folder with predictions.json")
     ap.add_argument("--mode", choices=["table7", "vitextblip2"])
     ap.add_argument("--out", default=None)
     ap.add_argument("--selftest", action="store_true")
@@ -157,7 +157,7 @@ def main() -> None:
         _selftest()
         return
     if not a.run or not a.mode:
-        ap.error("cần --run và --mode (trừ khi --selftest)")
+        ap.error("--run and --mode are required (unless --selftest)")
     recs = json.load(open(os.path.join(a.run, "predictions.json"), encoding="utf-8"))
     res = table7_report(recs) if a.mode == "table7" else vitextblip2_report(recs)
     res["run"] = a.run.replace("\\", "/")

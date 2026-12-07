@@ -41,19 +41,25 @@ experiments (4-bit NF4, at most 512 image tokens) reaches 75.21, i.e.\ it keeps 
 the accuracy while inference VRAM drops from 10.9~GB to 2.5~GB (a 77\% reduction).
 
 \begin{table}[htbp]
-\caption{Reproducing Qwen2.5-VL-3B-Instruct on TextVQA val (5,000 questions)}
+\caption{Reproducing Qwen2.5-VL-3B-Instruct on TextVQA val (5,000 questions, one 24~GB L4 GPU)}
 \label{tab:res-r0}
 \centering
 \small
-\begin{tabular}{p{0.45\textwidth}rr}
+\begin{tabular}{p{0.58\textwidth}rr}
 \toprule
 \textbf{Configuration} & \textbf{VQA-Acc} & \textbf{Inference VRAM} \\
 \midrule
 Original report~\cite{bai2025qwen25vl} & 79.3 & --- \\
-R0: team re-run, original configuration (bf16) & 79.60 & 10.9 GB \\
-R0b: economical configuration (4-bit, $\leq$ 512 image tokens) & 75.21 & 2.5 GB \\
+R0: team re-run, original configuration (bf16); run once, only to check the published number & 79.60 & 10.9 GB \\
+R0b: economical configuration (4-bit, $\leq$ 512 image tokens); used by all later experiments & 75.21 & 2.5 GB \\
 \bottomrule
 \end{tabular}
+
+\smallskip
+\parbox{0.92\textwidth}{\footnotesize Inference VRAM is the peak GPU memory during evaluation.
+R0 needs 10.9~GB because it loads the base model in bf16; every other experiment loads it in
+4 bits as in R0b. The training VRAM of the official models (at most 8.38~GB) is given in
+Table~\ref{tab:res-cost}.}
 \end{table}
 
 \subsection{Zero-shot on Vietnamese data (B1)}
@@ -106,6 +112,31 @@ line to the prompt at inference does not bring a significant improvement
 (Section~\ref{sec:res-promptonly}). (iii) A larger VLM, Qwen2-VL-7B~\cite{wang2024qwen2vl},
 reaches only 16.7 EM on test2000 in the zero-shot setting (with the configuration of the reference paper; 16.2 EM with the B1 configuration), mostly because of long answers.
 None of these approaches fixes the format problem, so training is needed.
+
+Table~\ref{tab:res-compare} gathers all comparison models on the same test sets, with the same
+prompt template, answer normalisation and metrics. The published state of the art on the full
+ViTextVQA test set is compared in Section~\ref{sec:res-ocr}.
+
+\begin{table}[htbp]
+\caption{Comparison models under the same evaluation protocol (EM / ANLS)}
+\label{tab:res-compare}
+\centering
+\small
+\begin{tabular}{p{0.46\textwidth}rrrr}
+\toprule
+ & \multicolumn{2}{c}{\textbf{ViTextVQA test2000}} & \multicolumn{2}{c}{\textbf{ViVQA test}} \\
+\textbf{Model} & \textbf{EM} & \textbf{ANLS} & \textbf{EM} & \textbf{ANLS} \\
+\midrule
+Qwen2-VL-7B, zero-shot (configuration of the reference paper) & 16.70 & 29.94 & --- & --- \\
+Qwen2.5-VL-3B, zero-shot, 5-shot prompt (FS5) & 27.60 & 46.20 & 20.03 & 24.78 \\
+Qwen2.5-VL-3B, zero-shot (B1) & 28.80 & 47.53 & 22.09 & 28.61 \\
+Qwen2.5-VL-3B, zero-shot + OCR line in the prompt & 29.35 & 48.02 & --- & --- \\
+QLoRA without OCR (B2 on ViTextVQA, C3 on ViVQA) & 49.70 & 71.91 & 76.64 & 78.03 \\
+QLoRA without OCR training, OCR line added at inference & 50.70 & 72.14 & --- & --- \\
+OCR-aware QLoRA, shared adapter for both datasets (SH) & 49.50 & 71.12 & 73.51 & 75.45 \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 %********************************** Section 6.2 ********************************
 \section{QLoRA}
@@ -437,9 +468,12 @@ copying it: product, service (44.1) and location (47.0).
 \section{Computational cost}
 \label{sec:res-cost}
 
-Table~\ref{tab:res-cost} summarises the cost of the training runs. Every run uses one 24~GB
-L4 GPU with a peak VRAM of at most 8.4~GB, so it can run on Colab Pro, in line with the
-efficiency constraint of the project. The official ViTextVQA model (B3-full) needs 12.75
+Table~\ref{tab:res-cost} summarises the cost of the official training runs. Each run uses one
+24~GB L4 GPU with a peak VRAM of at most 8.38~GB, so it can run on Colab Pro, in line with the
+efficiency constraint of the project. Two measurements outside this table need more memory:
+the bf16 reproduction of the base model (10.9~GB at inference, Table~\ref{tab:res-r0}) and
+the 1,280-image-token test (10.84~GB in training, Table~\ref{tab:met-res}); neither is used
+by the official models. The official ViTextVQA model (B3-full) needs 12.75
 hours of training and about 1 second of inference per question.
 
 \begin{table}[htbp]

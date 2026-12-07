@@ -1,11 +1,11 @@
 """
-find_degraded.py — Tìm các câu trả lời "hỏng" (degraded) trong predictions.json.
+find_degraded.py — Finds "degraded" answers in predictions.json.
 
-Output hỏng = sau .strip() chỉ gồm DUY NHẤT một ký tự lặp lại, dài >= 4
-(vd "!!!!!!!!"). Đây là dấu hiệu model sinh lỗi số học (thường do dtype fp16),
-không phải trả lời sai thông thường.
+A degraded output = after .strip() it consists of ONE repeated character only, length >= 4
+(e.g. "!!!!!!!!"). This signals a numerical generation failure (usually caused by the fp16 dtype),
+not an ordinary wrong answer.
 
-Chạy:
+Run:
     python src/eval/find_degraded.py \
         --predictions experiments/<RUN>/predictions.json \
         --out experiments/<RUN_PROBE>/failed_ids.json
@@ -22,7 +22,7 @@ MIN_REPEAT_LEN = 4
 
 
 def is_degraded(pred: str) -> bool:
-    """True nếu pred (sau strip) là 1 ký tự lặp lại, dài >= MIN_REPEAT_LEN."""
+    """True if pred (after strip) is 1 repeated character, length >= MIN_REPEAT_LEN."""
     if pred is None:
         return False
     s = str(pred).strip()
@@ -30,7 +30,7 @@ def is_degraded(pred: str) -> bool:
 
 
 def sha256_file(path: str) -> str:
-    """Tính sha256 của file (đọc theo khối)."""
+    """Compute the sha256 of a file (read in chunks)."""
     h = hashlib.sha256()
     with open(path, "rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
@@ -39,7 +39,7 @@ def sha256_file(path: str) -> str:
 
 
 def find_degraded(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Lọc các bản ghi có prediction hỏng, chỉ giữ các trường cần cho phân tích."""
+    """Filter the records with broken predictions, keeping only the fields needed for analysis."""
     return [
         {
             "question_id": r.get("question_id"),
@@ -55,14 +55,14 @@ def find_degraded(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--predictions", required=True, help="Đường dẫn predictions.json.")
-    parser.add_argument("--out", required=True, help="Đường dẫn file JSON đầu ra.")
+    parser.add_argument("--predictions", required=True, help="Path to predictions.json.")
+    parser.add_argument("--out", required=True, help="Path to the output JSON file.")
     args = parser.parse_args()
 
     with open(args.predictions, encoding="utf-8") as fh:
         records = json.load(fh)
     if not isinstance(records, list):
-        raise ValueError(f"Kỳ vọng list trong {args.predictions}, nhận {type(records).__name__}")
+        raise ValueError(f"Expected a list in {args.predictions}, got {type(records).__name__}")
 
     degraded = find_degraded(records)
     result = {

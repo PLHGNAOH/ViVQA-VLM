@@ -85,8 +85,8 @@ experiment runs on a single Google Colab GPU. The system has four main capabilit
   price boards to answer questions that require reading;
   \item it shows the OCR text read from the image and a confidence level, so that
   users can check the answer themselves;
-  \item it runs on one GPU with less than 8.4~GB of memory for training and less
-  than 5~GB for the prototype.
+  \item it trains the official models on one GPU with at most 8.4~GB of VRAM, and the
+  prototype uses less than 5~GB.
 \end{itemize}
 
 Figure~\ref{fig:intro-overview} shows the system from the user's point of view. The

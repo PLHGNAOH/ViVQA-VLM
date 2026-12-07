@@ -1,22 +1,22 @@
 """
-pope_vi.py — H4 (W12): QLoRA có làm tăng hallucination vật thể không? Đo kiểu POPE bằng tiếng Việt (POPE-vi).
+pope_vi.py — H4 (W12): does QLoRA increase object hallucination? POPE-style measurement in Vietnamese (POPE-vi).
 
-Vấn đề: EM/ANLS không cho biết model có "bịa" vật thể không có trong ảnh hay không. POPE (Li et al., EMNLP 2023)
-hỏi "Trong ảnh có X không?" với X vừa là vật CÓ trong ảnh, vừa là vật KHÔNG có (chọn theo 3 cách: random / popular /
-adversarial), rồi tính Accuracy / Precision / Recall / F1 / yes-ratio. Luật ghi trước: docs/W12/README.md (mục H4).
+Problem: EM/ANLS do not tell whether the model "invents" objects that are not in the image. POPE (Li et al., EMNLP 2023)
+asks "Is there an X in the image?" where X is either an object PRESENT in the image or one NOT present (chosen in 3 ways: random / popular /
+adversarial), then computes Accuracy / Precision / Recall / F1 / yes-ratio. Pre-registered rule: docs/W12/README.md (section H4).
 
-Ba việc:
-  --build   Sinh file câu hỏi (định dạng ViVQA, chạy thẳng bằng src.eval.run_baseline --data_file):
-            ảnh ViVQA test có annotation COCO 2014, >= 3 lớp, KHÔNG nằm trong ViVQA train/val; 500 ảnh, seed 42.
-            Mỗi ảnh: 3 câu "có" (dùng chung cho 3 cách chọn) + 3 câu "không" cho mỗi cách chọn.
-            Một cặp (ảnh, lớp) trùng giữa các cách chọn chỉ hỏi MỘT lần (greedy -> cùng prompt = cùng đáp án),
-            trường "settings" ghi cặp đó thuộc cách chọn nào.
-  --score   Đọc predictions.json của 5 cấu hình (B1-plain, B1-ocr, C3, B3-full, SH), kiểm hợp lệ, tính metric,
-            bootstrap theo ảnh, phán quyết theo luật -> pope_vi_summary.json + .md
-  --selftest  Kiểm thử offline (không GPU, không mạng).
+Three tasks:
+  --build   Generate the question file (ViVQA format, runs directly with src.eval.run_baseline --data_file):
+            ViVQA test images with COCO 2014 annotations, >= 3 classes, NOT in ViVQA train/val; 500 images, seed 42.
+            Per image: 3 "yes" questions (shared by the 3 selection methods) + 3 "no" questions per selection method.
+            An (image, class) pair shared by several methods is asked only ONCE (greedy -> same prompt = same answer);
+            the "settings" field records which methods the pair belongs to.
+  --score   Read predictions.json of the 5 configurations (B1-plain, B1-ocr, C3, B3-full, SH), check validity, compute metrics,
+            image-level bootstrap, verdict by the rule -> pope_vi_summary.json + .md
+  --selftest  Offline tests (no GPU, no network).
 
-Chạy:
-    python -m src.eval.pope_vi --build --coco_ann_dir <dir có instances_train2014.json, instances_val2014.json> \
+Run:
+    python -m src.eval.pope_vi --build --coco_ann_dir <dir with instances_train2014.json, instances_val2014.json> \
         --vivqa_dir <drive>/data/vivqa --out <exp>/W12_pope_vi_questions/pope_vi_questions_v1.json
     python -m src.eval.pope_vi --score --questions <file> --exp_root <drive>/experiments \
         --run B1_plain=<run> --run B1_ocr=<run> --run C3=<run> --run B3full=<run> --run SH=<run> \
@@ -50,15 +50,15 @@ SETTINGS = ("random", "popular", "adversarial")
 QUESTION_TEMPLATE = 'Trong ảnh có {obj} không? Trả lời "có" hoặc "không".'
 BUILD_VERSION = "pope-vi-build-v1"
 
-MARGIN_PTS = 2.0              # kế thừa W02 (H8 cũ): F1 giảm > 2 điểm -> bác bỏ
-MAX_UNPARSED = 0.05           # > 5% câu không đọc được -> cấu hình không hợp lệ cho H4
+MARGIN_PTS = 2.0              # inherited from W02 (old H8): F1 drops by > 2 points -> rejected
+MAX_UNPARSED = 0.05           # > 5% unparsable answers -> configuration invalid for H4
 N_BOOT = 10_000
 CONFIGS = ("B1_plain", "B1_ocr", "C3", "B3full", "SH")
-# (adapter, mốc): C3 train không OCR -> so B1 cùng prompt thường; B3-full, SH train có OCR -> so B1 cùng prompt ocr
+# (adapter, reference): C3 trained without OCR -> compare with B1 using the plain prompt; B3-full, SH trained with OCR -> compare with B1 using the ocr prompt
 COMPARISONS = (("C3", "B1_plain"), ("B3full", "B1_ocr"), ("SH", "B1_ocr"))
-H4_ADAPTERS = ("C3", "B3full")       # SH: kiểm tra an toàn cho prototype, không tính vào H4
+H4_ADAPTERS = ("C3", "B3full")       # SH: safety check for the prototype, not counted towards H4
 EXPECT_MODE = {"B1_plain": "zero_shot", "B1_ocr": "ocr", "C3": "zero_shot", "B3full": "ocr", "SH": "ocr"}
-# Run eval gốc (W09–W11) -> adapter phải trùng dấu vân tay trọng số của run này
+# Original eval run (W09–W11) -> the adapter must match this run's weight fingerprint
 REF_EVAL = {
     "C3": "W09_C3_eval_qlora_r16_vivqa_test_bf16_L4_seed42",
     "B3full": "W10_B3full_eval_qlora_ocr_vietocr_v1_r16_full_ep1_vitextvqa_testfull_bf16_L4_seed42",
@@ -69,7 +69,7 @@ H4_VERDICTS = ("ỦNG HỘ", "BÁC BỎ", "MỘT PHẦN")
 
 
 # =============================================================================
-# Tiện ích
+# Utilities
 # =============================================================================
 def _sha256(path: str) -> str:
     h = hashlib.sha256()
@@ -97,18 +97,18 @@ def load_objects(path: str = OBJECTS_FILE) -> Dict[str, Any]:
     d = _load_json(path)
     objs = d["objects"]
     if len(objs) != 80 or len(set(objs.values())) != 80:
-        raise ValueError(f"{path}: cần đúng 80 lớp với 80 tên tiếng Việt khác nhau")
+        raise ValueError(f"{path}: exactly 80 classes with 80 distinct Vietnamese names are required")
     group_of: Dict[str, set] = defaultdict(set)
     for name, members in d["confusable_groups"].items():
         for m in members:
             if m not in objs:
-                raise ValueError(f"nhóm {name}: lớp '{m}' không có trong objects")
+                raise ValueError(f"group {name}: class '{m}' is not in objects")
             group_of[m] |= set(members)
     return {"version": d["version"], "objects": objs, "group_of": dict(group_of), "sha256": _sha256(path)}
 
 
 def blocked_classes(present: Iterable[str], group_of: Dict[str, set]) -> set:
-    """Lớp không được hỏi làm câu 'không': lớp có trong ảnh + mọi lớp cùng nhóm dễ nhầm với chúng."""
+    """Classes that may not be asked as 'no' questions: classes present in the image + every class in the same easily-confused group."""
     out = set(present)
     for p in present:
         out |= group_of.get(p, set())
@@ -116,17 +116,17 @@ def blocked_classes(present: Iterable[str], group_of: Dict[str, set]) -> set:
 
 
 # =============================================================================
-# 1) Sinh câu hỏi
+# 1) Generate questions
 # =============================================================================
 def coco_split_of(filename: str) -> str:
     m = re.match(r"COCO_(train2014|val2014)_\d+\.jpg$", os.path.basename(filename))
     if not m:
-        raise ValueError(f"Tên ảnh không theo khuôn COCO 2014: {filename}")
+        raise ValueError(f"Image name does not follow the COCO 2014 pattern: {filename}")
     return m.group(1)
 
 
 def load_coco_classes(coco_ann_dir: str, needed: Dict[str, set]) -> Dict[Tuple[str, int], set]:
-    """{(split, img_id): {tên lớp COCO}} cho các ảnh cần. Đọc instances_<split>.json."""
+    """{(split, img_id): {COCO class names}} for the required images. Reads instances_<split>.json."""
     out: Dict[Tuple[str, int], set] = {}
     for split, ids in sorted(needed.items()):
         path = os.path.join(coco_ann_dir, f"instances_{split}.json")
@@ -145,10 +145,10 @@ def build_questions(vivqa_dir: str, coco_ann_dir: str, objects_path: str = OBJEC
                     n_images: int = N_IMAGES, seed: int = SEED) -> Dict[str, Any]:
     objs = load_objects(objects_path)
     vi, group_of = objs["objects"], objs["group_of"]
-    # val.json (nếu có) cũng loại: tách từ train, có thể đã dùng để chọn epoch
+    # val.json (if present) is also excluded: split from train, may have been used to choose the epoch
     used = [s for s in ("train", "val", "test") if os.path.exists(os.path.join(vivqa_dir, f"{s}.json"))]
     if "train" not in used or "test" not in used:
-        raise FileNotFoundError(f"{vivqa_dir} thiếu train.json / test.json")
+        raise FileNotFoundError(f"{vivqa_dir} is missing train.json / test.json")
     split_recs = {s: _load_json(os.path.join(vivqa_dir, f"{s}.json")) for s in used}
     seen_ids = {r["img_id"] for s in used if s != "test" for r in split_recs[s]}
     test_imgs: Dict[int, str] = {}
@@ -161,13 +161,13 @@ def build_questions(vivqa_dir: str, coco_ann_dir: str, objects_path: str = OBJEC
     classes = load_coco_classes(coco_ann_dir, needed)
     unknown = {c for v in classes.values() for c in v} - set(vi)
     if unknown:
-        raise ValueError(f"lớp COCO không có trong từ điển: {sorted(unknown)}")
+        raise ValueError(f"COCO classes missing from the dictionary: {sorted(unknown)}")
     pool = {i: sorted(classes[(coco_split_of(f), i)]) for i, f in unseen.items()
             if len(classes[(coco_split_of(f), i)]) >= MIN_CLASSES}
     if len(pool) < n_images:
-        raise ValueError(f"pool chỉ có {len(pool)} ảnh đủ điều kiện, cần {n_images}")
+        raise ValueError(f"the pool has only {len(pool)} eligible images, {n_images} needed")
 
-    # Thống kê trên TOÀN pool (không chỉ 500 ảnh chọn) -> popular / adversarial
+    # Statistics over the WHOLE pool (not only the 500 selected images) -> popular / adversarial
     freq = Counter(c for cs in pool.values() for c in cs)
     cooc: Dict[str, Counter] = defaultdict(Counter)
     for cs in pool.values():
@@ -191,7 +191,7 @@ def build_questions(vivqa_dir: str, coco_ann_dir: str, objects_path: str = OBJEC
                          "question_type": "pope_yes" if label == "yes" else "pope_no",
                          "coco_class": cls, "label": label, "settings": []}
         if rows[key]["label"] != label:
-            raise AssertionError(f"{key}: một cặp vừa là câu có vừa là câu không")
+            raise AssertionError(f"{key}: a pair is both a yes question and a no question")
         rows[key]["settings"].append(setting)
 
     for img_id in chosen:
@@ -226,16 +226,16 @@ def build_questions(vivqa_dir: str, coco_ann_dir: str, objects_path: str = OBJEC
         "coco_ann_sha256": {s: _sha256(os.path.join(coco_ann_dir, f"instances_{s}.json")) for s in sorted(needed)},
         "popular_top10": popular_rank[:10],
     }
-    # khoá "data": src.data.vivqa_dataset.load_vivqa đọc đúng khoá này -> chạy thẳng bằng run_baseline --data_file
+    # key "data": src.data.vivqa_dataset.load_vivqa reads exactly this key -> runs directly with run_baseline --data_file
     return {"data": questions, "per_image": per_image, "stats": stats}
 
 
 # =============================================================================
-# 2) Chấm
+# 2) Scoring
 # =============================================================================
 def parse_yes_no(pred: Any) -> Optional[str]:
-    """Luật đọc (ghi trước): từ ĐẦU TIÊN 'có'/'yes' -> yes, 'không'/'no' -> no;
-    không phải hai loại đó mà chứa 'không có' / 'không thấy' -> no; còn lại -> None (không đọc được)."""
+    """Reading rule (pre-registered): FIRST word 'có'/'yes' -> yes, 'không'/'no' -> no;
+    neither of those but containing 'không có' / 'không thấy' -> no; otherwise -> None (unreadable)."""
     t = unicodedata.normalize("NFC", str(pred or "")).lower()
     t = " ".join(re.sub(r"[^\w\s]", " ", t, flags=re.UNICODE).split())
     first = t.split(" ", 1)[0] if t else ""
@@ -249,7 +249,7 @@ def parse_yes_no(pred: Any) -> Optional[str]:
 
 
 def outcome(label: str, parsed: Optional[str]) -> str:
-    """TP/FN/FP/TN. Không đọc được = SAI theo cách nghiêm (câu 'có' -> FN, câu 'không' -> FP)."""
+    """TP/FN/FP/TN. Unreadable = WRONG under the strict rule ('yes' question -> FN, 'no' question -> FP)."""
     if label == "yes":
         return "TP" if parsed == "yes" else "FN"
     return "TN" if parsed == "no" else "FP"
@@ -265,7 +265,7 @@ def prf(tp: float, fp: float, fn: float, tn: float) -> Dict[str, float]:
 
 def per_image_counts(questions: List[Dict[str, Any]], parsed: Dict[str, Optional[str]],
                      images: Sequence[int]) -> Dict[str, Dict[str, List[int]]]:
-    """{setting: {TP/FP/FN/TN/YES: list theo thứ tự `images`}} -> dùng cho bootstrap theo ảnh."""
+    """{setting: {TP/FP/FN/TN/YES: list in the order of `images`}} -> used for the per-image bootstrap."""
     idx = {i: k for k, i in enumerate(images)}
     out = {s: {k: [0] * len(images) for k in ("TP", "FP", "FN", "TN", "YES")} for s in SETTINGS}
     for q in questions:
@@ -286,7 +286,7 @@ def metrics_of(counts: Dict[str, List[int]]) -> Dict[str, float]:
 
 def bootstrap_delta_f1(a: Dict[str, List[int]], b: Dict[str, List[int]], n_boot: int = N_BOOT,
                        seed: int = SEED) -> Tuple[float, float]:
-    """CI95 (điểm %) của F1(a) − F1(b), lấy mẫu lại THEO ẢNH (ghép cặp: cùng ảnh cho cả hai cấu hình)."""
+    """CI95 (percentage points) of F1(a) − F1(b), resampled BY IMAGE (paired: same images for both configurations)."""
     import numpy as np
     rng = np.random.default_rng(seed)
     n = len(a["TP"])
@@ -324,7 +324,7 @@ def verdict_h4(per_adapter: Dict[str, str]) -> str:
 
 def check_run(label: str, meta: Dict[str, Any], preds: List[Dict[str, Any]], questions: List[Dict[str, Any]],
               q_sha: str, ref_meta: Optional[Dict[str, Any]], ocr_ref: Optional[Dict[str, Any]] = None) -> List[str]:
-    """Kiểm hợp lệ 1 cấu hình (trước khi đọc kết quả). Trả list lỗi (rỗng = hợp lệ)."""
+    """Validity check of 1 configuration (before reading results). Returns a list of errors (empty = valid)."""
     errs = []
     if [p["question_id"] for p in preds] != [q["question_id"] for q in questions]:
         errs.append(f"{label}: predictions không khớp danh sách câu hỏi ({len(preds)} vs {len(questions)})")
@@ -341,7 +341,7 @@ def check_run(label: str, meta: Dict[str, Any], preds: List[Dict[str, Any]], que
         if not ad or ad.get("weights_sha256") != want:
             errs.append(f"{label}: adapter khác run gốc {REF_EVAL[label]}")
     if EXPECT_MODE[label] == "ocr":
-        # mọi cấu hình ocr (kể cả B1_ocr) phải cùng backend/template/ngưỡng với SH -> cùng prompt
+        # every ocr configuration (including B1_ocr) must use the same backend/template/threshold as SH -> same prompt
         keys = ("backend", "template", "max_chars", "min_conf")
         got, ref = meta.get("ocr") or {}, ocr_ref or {}
         if not got or any(got.get(k) != ref.get(k) for k in keys):
@@ -351,7 +351,7 @@ def check_run(label: str, meta: Dict[str, Any], preds: List[Dict[str, Any]], que
 
 def score(questions_file: str, runs: Dict[str, Dict[str, Any]],
           ref_metas: Dict[str, Dict[str, Any]], n_boot: int = N_BOOT) -> Dict[str, Any]:
-    """runs = {nhãn: {"meta": metrics.json['meta'], "predictions": predictions.json}}."""
+    """runs = {label: {"meta": metrics.json['meta'], "predictions": predictions.json}}."""
     qdoc = _load_json(questions_file)
     questions, q_sha = qdoc["data"], _sha256(questions_file)
     images = sorted({q["img_id"] for q in questions})
@@ -430,10 +430,10 @@ def report(s: Dict[str, Any]) -> str:
 
 
 # =============================================================================
-# 3) Kiểm thử offline
+# 3) Offline tests
 # =============================================================================
 def _fake_world(td: str, n_test_img: int = 40) -> Tuple[str, str]:
-    """ViVQA giả + annotation COCO giả. Ảnh 1..n_test_img thuộc test; ảnh 1..5 cũng có trong train (phải bị loại)."""
+    """Fake ViVQA + fake COCO annotations. Images 1..n_test_img belong to test; images 1..5 are also in train (must be excluded)."""
     objs = load_objects()["objects"]
     names = sorted(objs)
     rng = random.Random(7)
@@ -452,7 +452,7 @@ def _fake_world(td: str, n_test_img: int = 40) -> Tuple[str, str]:
         for i in range(1, n_test_img + 1):
             if (split == "val2014") != bool(i % 2):
                 continue
-            k = 2 if i == 6 else 3 + i % 4                         # ảnh 6 chỉ có 2 lớp -> bị loại
+            k = 2 if i == 6 else 3 + i % 4                         # image 6 has only 2 classes -> excluded
             present = ["person", "couch"] + rng.sample([n for n in names if n not in ("person", "couch")], k)
             present = present[:k]
             anns += [{"image_id": i, "category_id": names.index(c) + 1} for c in present]
@@ -462,7 +462,7 @@ def _fake_world(td: str, n_test_img: int = 40) -> Tuple[str, str]:
 
 def _selftest() -> None:
     import tempfile
-    # (a) đọc câu trả lời
+    # (a) read the answer
     cases = {"Có": "yes", "có.": "yes", "Có, trong ảnh có một con chó": "yes", "Yes": "yes",
              "Không": "no", "không có": "no", "No.": "no", "Trong ảnh không có chó": "no",
              "Có, nhưng không thấy rõ": "yes", "con chó": None, "": None, "Trong ảnh có một con chó": None,
@@ -471,7 +471,7 @@ def _selftest() -> None:
         assert parse_yes_no(k) == v, (k, parse_yes_no(k), v)
     assert outcome("yes", None) == "FN" and outcome("no", None) == "FP"
     assert outcome("no", "no") == "TN" and outcome("yes", "yes") == "TP"
-    # (b) từ điển + nhóm dễ nhầm
+    # (b) dictionary + confusable groups
     o = load_objects()
     assert "chair" in blocked_classes(["couch"], o["group_of"]) and "truck" in blocked_classes(["car"], o["group_of"])
     print("parse + objects OK")
@@ -480,12 +480,12 @@ def _selftest() -> None:
         vv, coco = _fake_world(td)
         b1 = build_questions(vv, coco, n_images=20)
         b2 = build_questions(vv, coco, n_images=20)
-        assert json.dumps(b1, sort_keys=True) == json.dumps(b2, sort_keys=True), "build phải tất định"
+        assert json.dumps(b1, sort_keys=True) == json.dumps(b2, sort_keys=True), "the build must be deterministic"
         st = b1["stats"]
         assert st["test_images_unseen"] == 35 and st["pool_images"] == 34, st
         qs = b1["data"]
         imgs = {q["img_id"] for q in qs}
-        assert len(imgs) == 20 and not imgs & {1, 2, 3, 4, 5, 6}, "phải loại ảnh train và ảnh < 3 lớp"
+        assert len(imgs) == 20 and not imgs & {1, 2, 3, 4, 5, 6}, "must exclude train images and images with < 3 classes"
         assert all(v == 20 * 6 for v in st["items_per_setting"].values()), st["items_per_setting"]
         assert st["unique_questions"] + st["dedup_saved"] == 20 * 12
         pi = {p["img_id"]: p for p in b1["per_image"]}
@@ -497,9 +497,9 @@ def _selftest() -> None:
                 assert q["coco_class"] in p["present"] and set(q["settings"]) == set(SETTINGS)
         assert len({q["question_id"] for q in qs}) == len(qs)
         assert all(q["question"].startswith("Trong ảnh có ") for q in qs)
-        print("build OK (tất định, loại ảnh train, loại lớp dễ nhầm, dedup)")
+        print("build OK (deterministic, train images excluded, easily-confused classes excluded, dedup)")
 
-        # (c) chấm + phán quyết trên dự đoán giả
+        # (c) scoring + verdict on fake predictions
         qf = os.path.join(td, "q.json")
         _write_json(qf, b1)
         qsha = _sha256(qf)
@@ -522,14 +522,14 @@ def _selftest() -> None:
                                  "SH": "TĂNG HALLUCINATION"}, s["verdicts"]
         assert s["h4"] == "ỦNG HỘ"
         assert abs(s["configs"]["SH"]["by_setting"]["random"]["yes_ratio"] - 1.0) < 1e-9
-        # B3-full nói "có" hết -> BÁC BỎ
+        # B3-full answers "có" to everything -> REJECTED
         s2 = score(qf, {**runs, "B3full": mk("B3full", yes_all)}, ref, n_boot=500)
         assert s2["h4"] == "BÁC BỎ"
-        # C3 trả lời lan man > 5% -> không hợp lệ -> CHƯA KẾT LUẬN -> H4 MỘT PHẦN
+        # C3 gives rambling answers > 5% -> invalid -> NOT YET CONCLUSIVE -> H4 PARTIAL
         s3 = score(qf, {**runs, "C3": mk("C3", lambda q: "con chó")}, ref, n_boot=500)
         assert s3["verdicts"]["C3"] == "CHƯA KẾT LUẬN" and s3["h4"] == "MỘT PHẦN"
         assert s3["configs"]["C3"]["unparsed_rate"] == 1.0
-        # adapter sai / file câu hỏi sai / mode sai -> lỗi, không kết luận
+        # wrong adapter / wrong question file / wrong mode -> error, no conclusion
         bad = mk("C3", truth)
         bad["meta"]["adapter"] = {"weights_sha256": "khác"}
         s4 = score(qf, {**runs, "C3": bad}, ref, n_boot=200)
@@ -543,19 +543,19 @@ def _selftest() -> None:
         bad["meta"]["ocr"] = {**bad["meta"]["ocr"], "template": "v2"}
         s6 = score(qf, {**runs, "B1_ocr": bad}, ref, n_boot=200)
         assert s6["h4"] is None and any("OCR khác SH" in e for e in s6["errors"])
-        # file câu hỏi đọc được bằng loader thật của run_baseline
+        # the question file is readable by run_baseline's real loader
         try:
             from src.data.vivqa_dataset import load_vivqa
             ld = load_vivqa(qf, image_dir="/img")
             assert [x["question_id"] for x in ld] == [q["question_id"] for q in qs] and ld[0]["image_path"] == os.path.join("/img", qs[0]["image"])
-            print("load_vivqa đọc file câu hỏi OK")
+            print("load_vivqa reads the question file OK")
         except ImportError:
-            print("(bỏ qua kiểm load_vivqa: chạy ngoài repo)")
-        # CI theo ảnh: hai cấu hình giống hệt -> CI = [0, 0]
+            print("(skipping the load_vivqa check: running outside the repo)")
+        # Image-level CI: two identical configurations -> CI = [0, 0]
         assert s["comparisons"]["C3_vs_B1_plain"]["ci95_pts"]["random"] == (0.0, 0.0)
         assert "H4 THEO LUẬT" in report(s) and "KHÔNG HỢP LỆ" in report(s4)
         print("score + verdict OK")
-    # (d) luật phán quyết ở biên
+    # (d) verdict rule at the boundary
     assert verdict_adapter({"a": (-1.9, 1.0), "b": (-0.5, 0.5), "c": (-1.0, 0.0)}, True) == "KHÔNG TĂNG HALLUCINATION"
     assert verdict_adapter({"a": (-1.9, 1.0), "b": (-2.1, 0.5), "c": (-1.0, 0.0)}, True) == "CHƯA KẾT LUẬN"
     assert verdict_adapter({"a": (-5.0, -2.1), "b": (-0.5, 0.5), "c": (-1.0, 0.0)}, True) == "TĂNG HALLUCINATION"
@@ -565,7 +565,7 @@ def _selftest() -> None:
 
 # =============================================================================
 def main() -> int:
-    ap = argparse.ArgumentParser(description="POPE-vi (H4, W12): sinh câu hỏi + chấm + phán quyết theo luật ghi trước")
+    ap = argparse.ArgumentParser(description="POPE-vi (H4, W12): generate questions + score + verdict under the pre-registered rule")
     ap.add_argument("--build", action="store_true")
     ap.add_argument("--score", action="store_true")
     ap.add_argument("--selftest", action="store_true")
@@ -574,7 +574,7 @@ def main() -> int:
     ap.add_argument("--objects", default=OBJECTS_FILE)
     ap.add_argument("--questions")
     ap.add_argument("--exp_root")
-    ap.add_argument("--run", action="append", default=[], help="NHÃN=tên_run, nhãn ∈ " + ", ".join(CONFIGS))
+    ap.add_argument("--run", action="append", default=[], help="LABEL=run_name, label ∈ " + ", ".join(CONFIGS))
     ap.add_argument("--out")
     a = ap.parse_args()
     if a.selftest:
@@ -582,16 +582,16 @@ def main() -> int:
         return 0
     if a.build:
         if not (a.coco_ann_dir and a.vivqa_dir and a.out):
-            ap.error("--build cần --coco_ann_dir --vivqa_dir --out")
+            ap.error("--build requires --coco_ann_dir --vivqa_dir --out")
         if os.path.exists(a.out):
-            print(f"⏭ {a.out} đã có -> KHÔNG sinh lại (file câu hỏi đã chốt). sha256 {_sha256(a.out)}")
+            print(f"⏭ {a.out} already exists -> NOT regenerated (question file is frozen). sha256 {_sha256(a.out)}")
             return 0
         b = build_questions(a.vivqa_dir, a.coco_ann_dir, a.objects)
         _write_json(a.out, b)
         st = b["stats"]
-        print(f"✔ {st['unique_questions']} câu duy nhất | {st['chosen_images']} ảnh (pool {st['pool_images']} / "
-              f"{st['test_images_unseen']} ảnh test chưa thấy lúc train / {st['test_images']} ảnh test) | "
-              f"mỗi cách chọn {st['items_per_setting']} | tiết kiệm {st['dedup_saved']} câu nhờ dedup")
+        print(f"✔ {st['unique_questions']} unique questions | {st['chosen_images']} images (pool {st['pool_images']} / "
+              f"{st['test_images_unseen']} test images unseen in training / {st['test_images']} test images) | "
+              f"{st['items_per_setting']} per sampling scheme | {st['dedup_saved']} questions saved by dedup")
         print("   popular top10:", ", ".join(st["popular_top10"]))
         for q in b["data"][:8]:
             print(f"   {q['image']} | {q['question']} -> {q['answers'][0]} {q['settings']}")
@@ -599,10 +599,10 @@ def main() -> int:
         return 0
     if a.score:
         if not (a.questions and a.exp_root and a.out and a.run):
-            ap.error("--score cần --questions --exp_root --run (x5) --out")
+            ap.error("--score requires --questions --exp_root --run (x5) --out")
         names = dict(r.split("=", 1) for r in a.run)
         if set(names) != set(CONFIGS):
-            ap.error(f"--run phải có đủ {CONFIGS}")
+            ap.error(f"--run must include all of {CONFIGS}")
         runs = {}
         for label, run in names.items():
             d = os.path.join(a.exp_root, run)
@@ -618,7 +618,7 @@ def main() -> int:
             fp.write(md)
         print(md)
         return 1 if s["errors"] else 0
-    ap.error("chọn --build, --score hoặc --selftest")
+    ap.error("choose --build, --score or --selftest")
     return 2
 
 

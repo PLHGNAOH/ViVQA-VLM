@@ -1,27 +1,27 @@
 """
-answer_format.py — Tách lỗi "ĐỊNH DẠNG câu trả lời" khỏi lỗi "ĐỌC/HIỂU SAI".
+answer_format.py — Separates "answer FORMAT" errors from "READING/UNDERSTANDING" errors.
 
-Vấn đề: EM chấm sai cả khi model đọc đúng chữ nhưng nói dài ("Lịch tết năm 2021" vs gold "2021").
-W07 R1 cho thấy Qwen2-VL-7B kém Qwen2.5-VL-3B 12 điểm EM chủ yếu vì trả lời dài. Script này đo,
-trên cùng tập dự đoán:
-    words          số từ trung bình của câu trả lời (sau normalize_vi) và % câu > 3 từ
-    exact_match    EM như pipeline
-    containment    % câu mà một đáp án gold (đã chuẩn hoá) nằm NGUYÊN CỤM TỪ trong câu trả lời
-    contain_not_em % câu "đọc ra đúng đáp án nhưng EM vẫn sai" = phần mất vì định dạng
-So ghép cặp containment giữa 2 run: McNemar exact (cùng hàm với compare_runs).
-Phân nhóm lỗi tự động (error_buckets) cho các câu EM sai, theo thứ tự ưu tiên:
-    tone       chỉ khác dấu thanh (bỏ dấu thì trùng gold)       -> thách thức riêng của tiếng Việt
-    truncated  câu trả lời là một cụm nằm trong gold (thiếu chữ)
-    extended   gold là một cụm nằm trong câu trả lời (thừa chữ)
-    near_miss  lệch <= 2 ký tự (Levenshtein) — thường là đọc chữ/số sai; ở ViVQA hay rơi vào đếm sai ("năm"/"tám")
-    other      sai về nội dung/vùng ảnh -> cần duyệt tay để tách hallucination
+Problem: EM marks an answer wrong even when the model reads the text correctly but answers at length ("Lịch tết năm 2021" vs gold "2021").
+W07 R1 showed that Qwen2-VL-7B trails Qwen2.5-VL-3B by 12 EM points mainly because of long answers. On the same predictions
+this script measures:
+    words          average number of words per answer (after normalize_vi) and % of answers > 3 words
+    exact_match    EM as in the pipeline
+    containment    % of answers that contain a (normalised) gold answer as a WHOLE PHRASE
+    contain_not_em % of answers that "contain the right answer but still fail EM" = the loss due to format
+Paired comparison of containment between 2 runs: exact McNemar (same function as compare_runs).
+Automatic error buckets (error_buckets) for EM-wrong answers, in priority order:
+    tone       differs only in tone marks (matches gold without diacritics)   -> a Vietnamese-specific challenge
+    truncated  the answer is a phrase contained in gold (missing words)
+    extended   gold is a phrase contained in the answer (extra words)
+    near_miss  off by <= 2 characters (Levenshtein) — usually a misread letter/digit; on ViVQA often a miscount ("năm"/"tám")
+    other      wrong content/region -> needs manual review to isolate hallucination
 
-Giới hạn (ghi trong báo cáo): containment là chỉ số CHẨN ĐOÁN, rộng tay — câu trả lời rất dài dễ
-"chứa" đáp án ngắn một cách tình cờ; không dùng thay EM/ANLS.
+Limitation (stated in the report): containment is a lenient DIAGNOSTIC measure — very long answers can
+"contain" a short answer by chance; it does not replace EM/ANLS.
 
-Chạy:   python -m src.eval.answer_format --run B1=experiments/<run_b1> --run B2=experiments/<run_b2> \
+Run:    python -m src.eval.answer_format --run B1=experiments/<run_b1> --run B2=experiments/<run_b2> \
             [--pair B1,B2] [--out experiments/<dir>/answer_format.json]
-Kiểm thử: python -m src.eval.answer_format --selftest
+Test:   python -m src.eval.answer_format --selftest
 """
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def n_words(text: str) -> int:
 
 
 def contains_gold(pred: str, answers: List[str]) -> bool:
-    """True nếu một đáp án gold (chuẩn hoá) xuất hiện nguyên cụm từ (khớp ranh giới từ) trong câu trả lời."""
+    """True if a (normalised) gold answer appears as a whole phrase (word-boundary match) in the answer."""
     p = f" {normalize_vi(pred)} "
     return any(f" {g} " in p for g in (normalize_vi(a) for a in answers) if g)
 
@@ -85,7 +85,7 @@ BUCKETS = ["tone", "truncated", "extended", "near_miss", "other"]
 
 
 def error_bucket(pred: str, answers: List[str]) -> str:
-    """Nhóm lỗi của MỘT câu đã sai EM (xem docstring đầu file)."""
+    """Error group of ONE question with wrong EM (see the docstring at the top of the file)."""
     p = normalize_vi(pred)
     gs = [normalize_vi(a) for a in answers if normalize_vi(a)]
     if any(_strip_tones(p) == _strip_tones(g) for g in gs):
@@ -115,7 +115,7 @@ def gold_summary(records: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 def paired_containment(rec_a: List[Dict[str, Any]], rec_b: List[Dict[str, Any]]) -> Dict[str, Any]:
     if [r["question_id"] for r in rec_a] != [r["question_id"] for r in rec_b]:
-        raise ValueError("hai run không cùng danh sách question_id theo đúng thứ tự")
+        raise ValueError("the two runs do not have the same question_id list in the same order")
     ca, cb = per_sample(rec_a)["contain"], per_sample(rec_b)["contain"]
     b = sum(1 for x, y in zip(ca, cb) if x and not y)
     c = sum(1 for x, y in zip(ca, cb) if y and not x)
@@ -126,8 +126,8 @@ def paired_containment(rec_a: List[Dict[str, Any]], rec_b: List[Dict[str, Any]])
 def _selftest() -> None:
     assert contains_gold("Lịch tết năm 2021", ["2021"]) and not contains_gold("20215", ["2021"])
     assert contains_gold('Quán phở này tên là "Phở Sưa".', ["sưa"])
-    assert not contains_gold("Phở Sữa", ["sưa"]), "giữ dấu thanh: sữa ≠ sưa"
-    assert not contains_gold("con mèo", [""]) and n_words("Màu đỏ.") == 1   # 'màu ' bị bỏ ở đầu chuỗi
+    assert not contains_gold("Phở Sữa", ["sưa"]), "keeps tone marks: sữa ≠ sưa"
+    assert not contains_gold("con mèo", [""]) and n_words("Màu đỏ.") == 1   # 'màu ' is removed at the start of the string
     recs_a = [{"question_id": "1", "prediction": "Lịch tết năm 2021", "answers": ["2021"]},
               {"question_id": "2", "prediction": "chó", "answers": ["mèo"]},
               {"question_id": "3", "prediction": "hà nội", "answers": ["Hà Nội"]}]
@@ -149,10 +149,10 @@ def _selftest() -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Chẩn đoán định dạng câu trả lời (containment).")
-    ap.add_argument("--run", action="append", default=[], help="NHÃN=thư mục run (lặp lại được)")
-    ap.add_argument("--pair", action="append", default=[], help="NHÃN_A,NHÃN_B để so ghép cặp containment")
-    ap.add_argument("--buckets", action="store_true", help="In thêm phân nhóm lỗi tự động cho từng run")
+    ap = argparse.ArgumentParser(description="Answer-format diagnosis (containment).")
+    ap.add_argument("--run", action="append", default=[], help="LABEL=run folder (repeatable)")
+    ap.add_argument("--pair", action="append", default=[], help="LABEL_A,LABEL_B for the paired containment comparison")
+    ap.add_argument("--buckets", action="store_true", help="Also print the automatic error grouping for each run")
     ap.add_argument("--out", default=None)
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
@@ -168,16 +168,16 @@ def main() -> None:
            "note": "containment là chỉ số chẩn đoán (post-hoc), không thay EM/ANLS"}
     if a.buckets:
         res["error_buckets"] = {k: error_buckets(v) for k, v in recs.items()}
-    print(f"{'run':<8}{'EM':>7}{'chứa gold':>11}{'chứa≠EM':>9}{'từ TB':>7}{'>3 từ %':>9}")
+    print(f"{'run':<8}{'EM':>7}{'has gold':>11}{'has≠EM':>9}{'avg w':>7}{'>3 w %':>9}")
     print(f"{'gold':<8}{'':>7}{'':>11}{'':>9}{res['gold']['mean_words']:>7}{res['gold']['pct_gt3_words']:>9}")
     for k, s in res["runs"].items():
         print(f"{k:<8}{s['EM_pct']:>7}{s['containment_pct']:>11}{s['contain_not_em_pct']:>9}"
               f"{s['mean_words']:>7}{s['pct_gt3_words']:>9}")
     for p, r in res["pairs"].items():
-        print(f"{p}: chứa gold chỉ A {r['only_a']} | chỉ B {r['only_b']} | Δ {r['delta_containment_pct']:+} điểm | "
+        print(f"{p}: contains gold A only {r['only_a']} | B only {r['only_b']} | Δ {r['delta_containment_pct']:+} points | "
               f"McNemar p = {r['mcnemar_p']:.2g}")
     for k, eb in res.get("error_buckets", {}).items():
-        print(f"{k}: {eb['n_errors']} câu sai EM -> " + " | ".join(f"{b} {eb['pct'][b]}%" for b in BUCKETS))
+        print(f"{k}: {eb['n_errors']} questions with wrong EM -> " + " | ".join(f"{b} {eb['pct'][b]}%" for b in BUCKETS))
     if a.out:
         os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
         json.dump(res, open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=2)

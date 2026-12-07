@@ -1,31 +1,31 @@
 """
-exif_audit.py — Kiểm cờ xoay EXIF có làm hỏng OCR cache ViTextVQA không (W14, bước 1, luật R-EXIF).
+exif_audit.py — Checks whether the EXIF rotation flag corrupts the ViTextVQA OCR cache (W14, step 1, rule R-EXIF).
 
-VẤN ĐỀ (W13, bước 8): ở 1849.jpg và 14277.jpg (4000×3000), cache OCR chứa chữ không liên quan, còn OCR trên
-ảnh đã xoay/thu nhỏ thì đọc đúng biển hiệu. Giả thuyết cơ chế:
-    - `PaddleDetVietOCREngine.read` đưa ĐƯỜNG DẪN ảnh cho Paddle dò hộp chữ. Paddle đọc ảnh bằng OpenCV,
-      mà `cv2.imread` mặc định XOAY ảnh theo cờ EXIF Orientation.
-    - VietOCR lại cắt hộp từ ảnh PIL (`Image.open`), mà PIL KHÔNG xoay theo EXIF.
-    -> ảnh có Orientation ≠ 1: hộp ở toạ độ ảnh đã xoay, cắt trên ảnh chưa xoay -> cắt nhầm vùng -> chữ rác.
+PROBLEM (W13, step 8): for 1849.jpg and 14277.jpg (4000×3000), the OCR cache holds unrelated text, while OCR on the
+rotated/downscaled image reads the sign correctly. Hypothesised mechanism:
+    - `PaddleDetVietOCREngine.read` gives the image PATH to Paddle for text-box detection. Paddle reads images with OpenCV,
+      and `cv2.imread` ROTATES the image by the EXIF Orientation flag by default.
+    - VietOCR, however, crops boxes from the PIL image (`Image.open`), and PIL does NOT rotate by EXIF.
+    -> images with Orientation ≠ 1: boxes are in rotated-image coordinates but cropped from the unrotated image -> wrong regions -> garbage text.
 
-KIỂM 3 BƯỚC (luật ghi trước ở docs/W14/README.md, mục R-EXIF):
-    --scan     chỉ đọc header ảnh (CPU): đếm ảnh Orientation ≠ 1 và số câu hỏi bị ảnh hưởng theo split,
-               cho ViTextVQA (train / dev / test full) và ViVQA (train / test).
-    --reocr    (cần PaddleOCR + VietOCR, GPU T4) trên mẫu cố định: ≤ 300 ảnh EXIF ≠ 1 + 200 ảnh đối chứng
-               EXIF = 1 (seed 42, luôn gồm 1849.jpg / 14277.jpg). Mỗi ảnh OCR 3 kiểu:
-                 asis  = đúng đường dẫn như lúc dựng cache (tái hiện cách cũ);
-                 fixed = ảnh đã xoay theo EXIF, lưu PNG không còn cờ (OpenCV và PIL nhìn cùng một ảnh);
-                 small = như fixed rồi thu cạnh dài về 2.048 px (đúng đường ảnh của giao diện W13) — chỉ ảnh > 2.048 px.
-               So từng kiểu với cache bằng độ giống chuỗi; tính "đáp án gold nằm trong OCR" trên câu test.
-    --analyze  áp luật L1–L3, ghi exif_audit_summary.json.
+THREE-STEP CHECK (pre-registered rule in docs/W14/README.md, section R-EXIF):
+    --scan     reads image headers only (CPU): counts images with Orientation ≠ 1 and the affected questions per split,
+               for ViTextVQA (train / dev / full test) and ViVQA (train / test).
+    --reocr    (needs PaddleOCR + VietOCR, T4 GPU) on a fixed sample: ≤ 300 EXIF ≠ 1 images + 200 control images
+               with EXIF = 1 (seed 42, always including 1849.jpg / 14277.jpg). Each image is OCR-ed in 3 ways:
+                 asis  = exactly the path used when the cache was built (reproduces the old behaviour);
+                 fixed = image rotated by EXIF and saved as a PNG without the flag (OpenCV and PIL see the same image);
+                 small = like fixed, then the long side is downscaled to 2,048 px (exactly the W13 interface image path) — only images > 2,048 px.
+               Each variant is compared with the cache by string similarity; "gold answer contained in the OCR" is computed on test questions.
+    --analyze  applies rules L1–L3 and writes exif_audit_summary.json.
 
-KHÔNG đổi cache, không đổi code OCR, không đổi số đã báo cáo. Sửa (nếu luật bảo sửa) là bước 2, commit riêng.
+The cache, the OCR code and the reported numbers are NOT changed. A fix (if the rule calls for it) is step 2, in a separate commit.
 
-Chạy (Colab):
+Run (Colab):
     python -m src.data.exif_audit --scan --vitextvqa_images <dir> --vivqa_images <dir> --out <dir>
     python -m src.data.exif_audit --reocr --scan_json <dir>/exif_scan.json --vitextvqa_images <dir> --device gpu --out <dir>
     python -m src.data.exif_audit --analyze --scan_json <dir>/exif_scan.json --reocr_json <dir>/exif_reocr.json --out <dir>
-Kiểm thử offline:
+Offline test:
     python -m src.data.exif_audit --selftest
 """
 from __future__ import annotations
@@ -42,31 +42,31 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 ORIENTATION_TAG = 274                  # EXIF Orientation
-SWAP_WH = {5, 6, 7, 8}                 # các hướng làm đổi chỗ rộng/cao
+SWAP_WH = {5, 6, 7, 8}                 # orientations that swap width/height
 DEFAULT_DRIVE_ROOT = "/content/drive/MyDrive/ViVQA-VLM"
 SPLITS = {"vitextvqa_official": {"train": "train.json", "dev": "dev.json", "test": "test.json"},
           "vivqa": {"train": "train.json", "test": "test.json"}}
 EXPECTED_Q = {("vitextvqa_official", "train"): 35159, ("vitextvqa_official", "test"): 10028,
               ("vivqa", "train"): 10799, ("vivqa", "test"): 3001}
-MUST_INCLUDE = ("1849.jpg", "14277.jpg")   # 2 ảnh nghi vấn ở W13
-UI_MAX_SIDE = 2048                     # = src/prototype/app.py MAX_SIDE (W13, quyết định D3)
+MUST_INCLUDE = ("1849.jpg", "14277.jpg")   # 2 suspicious images in W13
+UI_MAX_SIDE = 2048                     # = src/prototype/app.py MAX_SIDE (W13, decision D3)
 
-# ---- luật R-EXIF (ghi trước, docs/W14/README.md). Đổi số ở đây = đổi luật -> phải commit README trước ----
+# ---- rule R-EXIF (pre-registered, docs/W14/README.md). Changing a number here = changing the rule -> commit the README first ----
 RULE = {
-    "sim_mismatch": 0.5,       # độ giống cache vs OCR ảnh đã xoay < 0.5 -> "lệch"
-    "l1_exif_min": 0.80,       # L1: >= 80% ảnh EXIF≠1 trong mẫu bị lệch ...
-    "l1_control_max": 0.05,    # ... và < 5% ảnh đối chứng EXIF=1 bị lệch -> cơ chế XÁC NHẬN
-    "l2_test_frac": 0.01,      # L2: > 1% câu full test ViTextVQA có ảnh EXIF≠1 -> sửa + suy luận lại B3-full
-    "l3_train_frac": 0.05,     # L3: > 5% câu train ViTextVQA có ảnh EXIF≠1 -> train lại B3-full với cache đã sửa
+    "sim_mismatch": 0.5,       # similarity of cache vs OCR of the rotated image < 0.5 -> "mismatch"
+    "l1_exif_min": 0.80,       # L1: >= 80% of EXIF≠1 images in the sample are misaligned ...
+    "l1_control_max": 0.05,    # ... and < 5% of control images with EXIF=1 are misaligned -> mechanism CONFIRMED
+    "l2_test_frac": 0.01,      # L2: > 1% of ViTextVQA full-test questions have EXIF≠1 images -> fix + re-run B3-full inference
+    "l3_train_frac": 0.05,     # L3: > 5% of ViTextVQA training questions have EXIF≠1 images -> retrain B3-full with the fixed cache
     "n_affected": 300, "n_control": 200, "seed": 42,
 }
 
 
 # =============================================================================
-# 1) HÀM THUẦN
+# 1) PURE FUNCTIONS
 # =============================================================================
 def exif_orientation(path: str) -> int:
-    """Giá trị EXIF Orientation (1 = bình thường; không có cờ / không đọc được EXIF -> 1)."""
+    """EXIF Orientation value (1 = normal; no flag / EXIF unreadable -> 1)."""
     from PIL import Image
     with Image.open(path) as im:
         try:
@@ -81,7 +81,7 @@ def exif_orientation(path: str) -> int:
 
 
 def scan_images(images: Dict[str, str]) -> Dict[str, Dict[str, Any]]:
-    """{tên: đường_dẫn} -> {tên: {"o": orientation, "w", "h" (kích thước PIL, CHƯA xoay)}}. Chỉ đọc header."""
+    """{name: path} -> {name: {"o": orientation, "w", "h" (PIL size, NOT yet rotated)}}. Reads the header only."""
     from PIL import Image
     out: Dict[str, Dict[str, Any]] = {}
     for name, p in sorted(images.items()):
@@ -92,11 +92,11 @@ def scan_images(images: Dict[str, str]) -> Dict[str, Dict[str, Any]]:
 
 
 def split_stats(records: List[Dict[str, Any]], scan: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
-    """Đếm câu / ảnh và phần có EXIF ≠ 1 của một split."""
+    """Count questions / images and the part with EXIF ≠ 1 in a split."""
     imgs = sorted({str(r["image"]) for r in records})
     missing = [k for k in imgs if k not in scan]
     if missing:
-        raise KeyError(f"{len(missing)} ảnh chưa được quét, vd {missing[:3]}")
+        raise KeyError(f"{len(missing)} images have not been scanned yet, e.g. {missing[:3]}")
     bad_imgs = [k for k in imgs if scan[k]["o"] != 1]
     bad_set = set(bad_imgs)
     n_q_bad = sum(1 for r in records if str(r["image"]) in bad_set)
@@ -113,7 +113,7 @@ def split_stats(records: List[Dict[str, Any]], scan: Dict[str, Dict[str, Any]]) 
 
 
 def norm_text(entry: Optional[Dict[str, Any]]) -> str:
-    """Các dòng OCR của 1 ảnh -> 1 chuỗi chuẩn hoá (NFC, thường, bỏ dấu câu), giữ thứ tự đọc."""
+    """OCR lines of 1 image -> 1 normalised string (NFC, lowercase, punctuation removed), keeping reading order."""
     from src.eval.ocr_coverage import norm
     if not entry:
         return ""
@@ -121,7 +121,7 @@ def norm_text(entry: Optional[Dict[str, Any]]) -> str:
 
 
 def text_sim(a: str, b: str) -> float:
-    """Độ giống 2 chuỗi OCR (difflib ratio, 0..1). Cả hai rỗng = 1; một bên rỗng = 0."""
+    """Similarity of 2 OCR strings (difflib ratio, 0..1). Both empty = 1; one empty = 0."""
     if not a and not b:
         return 1.0
     if not a or not b:
@@ -138,10 +138,10 @@ def choose_sample(scan: Dict[str, Dict[str, Any]], test_imgs: List[str], train_i
                   n_affected: int = RULE["n_affected"], n_control: int = RULE["n_control"],
                   seed: int = RULE["seed"], must: Tuple[str, ...] = MUST_INCLUDE) -> Dict[str, List[str]]:
     """
-    Mẫu cố định (chỉ phụ thuộc kết quả quét + seed):
-      affected: ảnh EXIF≠1, ưu tiên ảnh test (đo được đáp án∈OCR), thêm ảnh train nếu thiếu; tối đa n_affected.
-      control : n_control ảnh test EXIF=1 ngẫu nhiên.
-      must    : 1849.jpg / 14277.jpg luôn có mặt (vào nhóm theo cờ EXIF thật của chúng).
+    Fixed sample (depends only on the scan results + seed):
+      affected: EXIF≠1 images, test images first (answer∈OCR can be measured), train images added if needed; at most n_affected.
+      control : n_control random EXIF=1 test images.
+      must    : 1849.jpg / 14277.jpg are always included (in the group given by their real EXIF flag).
     """
     rng = random.Random(seed)
     test_set = sorted(set(test_imgs))
@@ -163,12 +163,12 @@ def choose_sample(scan: Dict[str, Dict[str, Any]], test_imgs: List[str], train_i
 
 
 def fixed_copy(path: str, tmpdir: str, max_side: Optional[int] = None) -> Tuple[str, Tuple[int, int]]:
-    """Ảnh đã xoay theo EXIF (và thu nhỏ nếu max_side), lưu PNG KHÔNG còn cờ EXIF. Trả (đường_dẫn, kích thước)."""
+    """Image rotated according to EXIF (and downscaled if max_side), saved as PNG WITHOUT the EXIF flag. Returns (path, size)."""
     from PIL import Image, ImageOps
     with Image.open(path) as im:
         im2 = ImageOps.exif_transpose(im).convert("RGB")
     if max_side and max(im2.size) > max_side:
-        im2.thumbnail((max_side, max_side), Image.LANCZOS)      # như src/prototype/app.py (W13)
+        im2.thumbnail((max_side, max_side), Image.LANCZOS)      # as in src/prototype/app.py (W13)
     stem = os.path.splitext(os.path.basename(path))[0]
     out = os.path.join(tmpdir, f"{stem}__{'small' if max_side else 'fixed'}.png")
     im2.save(out)
@@ -177,7 +177,7 @@ def fixed_copy(path: str, tmpdir: str, max_side: Optional[int] = None) -> Tuple[
 
 def reocr_one(engine: Any, name: str, path: str, cache_entry: Dict[str, Any], tmpdir: str,
               meta: Dict[str, Any]) -> Dict[str, Any]:
-    """OCR 1 ảnh theo 3 kiểu, so với cache. Trả bản ghi (không chứa văn bản dài, chỉ 160 ký tự đầu để xem tận mắt)."""
+    """OCR 1 image in 3 ways and compare with the cache. Returns a record (no long text, only the first 160 characters for visual inspection)."""
     rec: Dict[str, Any] = {"image": name, "o": meta["o"], "w": meta["w"], "h": meta["h"]}
     c_txt = norm_text(cache_entry)
     rec["cache_text"] = c_txt[:160]
@@ -196,7 +196,7 @@ def reocr_one(engine: Any, name: str, path: str, cache_entry: Dict[str, Any], tm
             rec[f"sim_{tag}"] = text_sim(c_txt, txt)
             rec[f"n_lines_{tag}"] = len(e.get("lines", []))
             rec[f"text_{tag}"] = txt[:160]
-            rec[f"_full_{tag}"] = txt                    # bỏ khỏi file trước khi ghi (dùng cho đáp án∈OCR)
+            rec[f"_full_{tag}"] = txt                    # removed from the file before writing (used for answer∈OCR)
         except Exception as ex:
             rec[f"err_{tag}"] = f"{type(ex).__name__}: {ex}"[:200]
         rec[f"sec_{tag}"] = round(time.time() - t0, 3)
@@ -221,7 +221,7 @@ def _wilson(k: int, n: int, z: float = 1.96) -> List[Optional[float]]:
 
 def verdict(scan_summary: Dict[str, Any], records: List[Dict[str, Any]], groups: Dict[str, List[str]],
             rule: Dict[str, Any] = RULE) -> Dict[str, Any]:
-    """Áp luật L1–L3 (docs/W14/README.md, R-EXIF). Không có ảnh EXIF≠1 -> 'không có ảnh để kiểm', L2/L3 = 0."""
+    """Apply rules L1–L3 (docs/W14/README.md, R-EXIF). No image with EXIF≠1 -> 'không có ảnh để kiểm' (no images to check), L2/L3 = 0."""
     by = {r["image"]: r for r in records}
     thr = rule["sim_mismatch"]
 
@@ -262,7 +262,7 @@ def verdict(scan_summary: Dict[str, Any], records: List[Dict[str, Any]], groups:
 
 def answer_stats(records: List[Dict[str, Any]], names: List[str], test_recs: List[Dict[str, Any]],
                  full_texts: Dict[str, Dict[str, str]]) -> Dict[str, Any]:
-    """Chỉ mô tả: % câu test (ảnh trong `names`) có đáp án gold nằm trong OCR — cache vs từng kiểu OCR lại."""
+    """Descriptive only: % of test questions (images in `names`) whose gold answer appears in the OCR — cache vs each OCR re-run variant."""
     names_set = set(names)
     qs = [r for r in test_recs if str(r["image"]) in names_set and str(r["image"]) in full_texts]
     out: Dict[str, Any] = {"n_questions": len(qs)}
@@ -282,14 +282,14 @@ def sha256_file(p: str) -> str:
 
 
 # =============================================================================
-# 2) BA BƯỚC
+# 2) THREE STEPS
 # =============================================================================
 def _records(drive_root: str, ds: str, split: str) -> List[Dict[str, Any]]:
     p = os.path.join(drive_root, "data", ds, SPLITS[ds][split])
     recs = json.load(open(p, encoding="utf-8"))
     exp = EXPECTED_Q.get((ds, split))
     if exp is not None and len(recs) != exp:
-        raise ValueError(f"{ds}/{split}: {len(recs)} câu, khác số đã dùng cho mọi run ({exp}) -> DỪNG")
+        raise ValueError(f"{ds}/{split}: {len(recs)} questions, differs from the count used by every run ({exp}) -> STOP")
     return recs
 
 
@@ -306,7 +306,7 @@ def run_scan(drive_root: str, image_dirs: Dict[str, str], out_dir: str) -> Dict[
         paths = {n: os.path.join(img_dir, n) for n in names}
         miss = [n for n, p in paths.items() if not os.path.exists(p)]
         if miss:
-            raise FileNotFoundError(f"{ds}: {len(miss)} ảnh không có trên đĩa, vd {miss[:3]}")
+            raise FileNotFoundError(f"{ds}: {len(miss)} images not on disk, e.g. {miss[:3]}")
         t0 = time.time()
         sc = scan_images(paths)
         summary[ds] = {sp: split_stats(rs, sc) for sp, rs in recs.items()}
@@ -331,7 +331,7 @@ def run_reocr(scan: Dict[str, Any], drive_root: str, img_dir: str, cache_path: s
     from src.data.ocr import load_ocr_cache
     sha = sha256_file(cache_path)
     if expect_cache_sha and sha != expect_cache_sha:
-        raise ValueError(f"OCR cache sha256 {sha[:12]}… khác biên bản ({expect_cache_sha[:12]}…) -> DỪNG")
+        raise ValueError(f"OCR cache sha256 {sha[:12]}… differs from the record ({expect_cache_sha[:12]}…) -> STOP")
     cache = load_ocr_cache(cache_path)
     sizes = scan["images"]["_vitextvqa_all_sizes"]
     meta = {k: {"w": v[0], "h": v[1], "o": v[2]} for k, v in sizes.items()}
@@ -341,8 +341,8 @@ def run_reocr(scan: Dict[str, Any], drive_root: str, img_dir: str, cache_path: s
     todo = groups["affected"] + groups["control"]
     miss = [k for k in todo if k not in cache["images"]]
     if miss:
-        raise KeyError(f"{len(miss)} ảnh mẫu không có trong cache, vd {miss[:3]}")
-    print(f"[R-EXIF] mẫu: {len(groups['affected'])} ảnh EXIF≠1 + {len(groups['control'])} ảnh đối chứng", flush=True)
+        raise KeyError(f"{len(miss)} sample images are not in the cache, e.g. {miss[:3]}")
+    print(f"[R-EXIF] sample: {len(groups['affected'])} images with EXIF≠1 + {len(groups['control'])} control images", flush=True)
     recs: List[Dict[str, Any]] = []
     t0 = time.time()
     with tempfile.TemporaryDirectory() as td:
@@ -352,7 +352,7 @@ def run_reocr(scan: Dict[str, Any], drive_root: str, img_dir: str, cache_path: s
             recs.append(r)
             if i % 25 == 0 or i == len(todo):
                 el = time.time() - t0
-                print(f"[R-EXIF] {i}/{len(todo)} | {el / i:.2f} s/ảnh | còn ~{el / i * (len(todo) - i) / 60:.0f} phút",
+                print(f"[R-EXIF] {i}/{len(todo)} | {el / i:.2f} s/image | ~{el / i * (len(todo) - i) / 60:.0f} min left",
                       flush=True)
     full = {r["image"]: {t: r.pop(f"_full_{t}") for t in ("cache", "asis", "fixed", "small") if f"_full_{t}" in r}
             for r in recs}
@@ -391,20 +391,20 @@ def run_analyze(scan: Dict[str, Any], reocr: Dict[str, Any], out_dir: str) -> Di
 
 
 # =============================================================================
-# 2b) BƯỚC 2 (luật R-EXIF L2: > 1% câu test -> sửa + OCR lại + suy luận lại B3-full) — docs/W14/README.md
+# 2b) STEP 2 (rule R-EXIF L2: > 1% of test questions -> fix + re-run OCR + re-run B3-full inference) — docs/W14/README.md
 # =============================================================================
-RULE2 = {"v3_parity_min": 0.95,      # V3: ≥ 95% ảnh mẫu bước B cho chữ OCR (160 ký tự đầu) trùng kiểu `fixed`
-         "v5_identical_min": 0.995,  # V5: ≥ 99,5% câu ảnh KHÔNG cờ xoay có dự đoán trùng run W10
+RULE2 = {"v3_parity_min": 0.95,      # V3: ≥ 95% of step-B sample images give OCR text (first 160 characters) identical to the `fixed` variant
+         "v5_identical_min": 0.995,  # V5: ≥ 99.5% of questions whose images have NO rotation flag have predictions identical to run W10
          "n_boot": 10000, "seed": 42}
 ENGINE_MUST = ("paddleocr", "det_model", "rec_model", "vietocr_config", "lang")
 
 
 def exif_keys(scan: Dict[str, Any], keys) -> List[str]:
-    """Các ảnh (trong keys) có cờ xoay theo kết quả quét bước A. Ảnh không có trong kết quả quét -> lỗi."""
+    """Images (in keys) flagged for rotation by the step-A scan results. An image missing from the scan results -> error."""
     sizes = scan["images"]["_vitextvqa_all_sizes"]
     unknown = [k for k in keys if k not in sizes]
     if unknown:
-        raise KeyError(f"{len(unknown)} ảnh không có trong exif_scan.json, vd {unknown[:3]}")
+        raise KeyError(f"{len(unknown)} images are not in exif_scan.json, e.g. {unknown[:3]}")
     return sorted(k for k in keys if sizes[k][2] != 1)
 
 
@@ -412,24 +412,24 @@ def run_fix_cache(scan: Dict[str, Any], drive_root: str, img_dir: str, old_cache
                   engine: Any, out_dir: str, reocr: Optional[Dict[str, Any]] = None,
                   expect_old_sha: Optional[str] = None) -> Dict[str, Any]:
     """
-    Cache MỚI = cache W10 + OCR lại (engine đã sửa EXIF) đúng các ảnh có cờ xoay. Cache cũ không bị đụng.
-    Hợp lệ khi: V1 0 ảnh lỗi · V2 phần ảnh không cờ xoay trùng từng dòng cache cũ · V3 trùng kiểu `fixed` của
-    bước B ≥ 95% · V4 engine trùng cache ở các mục quyết định + có khoá `exif`.
+    NEW cache = W10 cache + OCR re-run (EXIF-fixed engine) on exactly the images with a rotation flag. The old cache is untouched.
+    Valid when: V1 0 failed images · V2 the non-rotated images match the old cache line by line · V3 matches the `fixed` variant of
+    step B ≥ 95% · V4 the engine matches the cache on the decisive fields + has the `exif` key.
     """
     import copy
     from src.data.ocr import EXIF_FIX, cache_fingerprint, load_ocr_cache, save_ocr_cache
     if os.path.abspath(new_cache_path) == os.path.abspath(old_cache_path):
-        raise ValueError("cache mới phải là file KHÁC cache cũ (luật: cache cũ giữ nguyên)")
+        raise ValueError("the new cache must be a DIFFERENT file from the old cache (rule: the old cache is kept unchanged)")
     old_sha = sha256_file(old_cache_path)
     if expect_old_sha and old_sha != expect_old_sha:
-        raise ValueError(f"cache cũ sha256 {old_sha[:12]}… khác biên bản ({expect_old_sha[:12]}…) -> DỪNG")
+        raise ValueError(f"old cache sha256 {old_sha[:12]}… differs from the record ({expect_old_sha[:12]}…) -> STOP")
     old = load_ocr_cache(old_cache_path)
     info = dict(getattr(engine, "info", {}) or {})
     v4_diff = {k: (old.get("engine_info", {}).get(k), info.get(k)) for k in ENGINE_MUST
                if old.get("engine_info", {}).get(k) != info.get(k)}
     v4 = not v4_diff and info.get("exif") == EXIF_FIX
     if not v4:
-        raise ValueError(f"V4 KHÔNG ĐẠT: engine khác cache ở {v4_diff} hoặc thiếu bản sửa EXIF (exif={info.get('exif')})")
+        raise ValueError(f"V4 FAILED: engine differs from the cache in {v4_diff} or the EXIF fix is missing (exif={info.get('exif')})")
     fix = exif_keys(scan, list(old["images"]))
     fix_set = set(fix)
     others = [k for k in old["images"] if k not in fix_set]
@@ -442,7 +442,7 @@ def run_fix_cache(scan: Dict[str, Any], drive_root: str, img_dir: str, old_cache
         except Exception as e:
             errors.append(f"{k}: {type(e).__name__}: {e}"[:200])
         if i % 25 == 0 or i == len(fix):
-            print(f"[R-EXIF fix] {i}/{len(fix)} | {(time.time() - t0) / i:.2f} s/ảnh", flush=True)
+            print(f"[R-EXIF fix] {i}/{len(fix)} | {(time.time() - t0) / i:.2f} s/image", flush=True)
     new["engine_info"] = info
     new["exif_fix"] = {"what": "W14 R-EXIF L2: OCR lại ảnh có cờ xoay EXIF bằng engine đã sửa (oriented_image)",
                        "created_utc": datetime.datetime.utcnow().isoformat(timespec="seconds"),
@@ -486,9 +486,9 @@ def run_fix_cache(scan: Dict[str, Any], drive_root: str, img_dir: str, old_cache
 
 def make_exif_subset(scan: Dict[str, Any], drive_root: str, img_dir: str, out_dir: str, rot_dir: str) -> Dict[str, Any]:
     """
-    Chỉ mô tả (C): câu full test có ảnh cờ xoay -> file data con + bản ảnh ĐÃ XOAY (giữ nguyên TÊN file để tra
-    OCR cache; nội dung là PNG không còn cờ, PIL đọc theo nội dung). Dùng cho run "ảnh xoay + OCR đã sửa"
-    (giống đường ảnh của prototype).
+    Descriptive only (C): full-test questions whose images have a rotation flag -> a sub data file + ROTATED copies of the images (same FILE
+    NAME so the OCR cache can be looked up; the content is a PNG without the flag, PIL reads by content). Used for the "rotated image + fixed OCR"
+    run (same image path as the prototype).
     """
     from PIL import Image, ImageOps
     test = _records(drive_root, "vitextvqa_official", "test")
@@ -515,8 +515,8 @@ def _paired(s_a: List[Dict[str, float]], s_b: List[Dict[str, float]], idx: List[
     em_b = [s_b[i]["exact_match"] for i in idx]
     an_a = [s_a[i]["anls"] for i in idx]
     an_b = [s_b[i]["anls"] for i in idx]
-    b = sum(1 for x, y in zip(em_a, em_b) if x > y)          # A đúng, B sai
-    c = sum(1 for x, y in zip(em_a, em_b) if x < y)          # A sai, B đúng
+    b = sum(1 for x, y in zip(em_a, em_b) if x > y)          # A correct, B wrong
+    c = sum(1 for x, y in zip(em_a, em_b) if x < y)          # A wrong, B correct
     out = {"n": n, "em_a": round(100 * sum(em_a) / n, 2), "em_b": round(100 * sum(em_b) / n, 2),
            "anls_a": round(100 * sum(an_a) / n, 2), "anls_b": round(100 * sum(an_b) / n, 2),
            "d_em": round(100 * (sum(em_b) - sum(em_a)) / n, 2),
@@ -532,13 +532,13 @@ def _paired(s_a: List[Dict[str, float]], s_b: List[Dict[str, float]], idx: List[
 
 def run_compare(scan: Dict[str, Any], drive_root: str, old_run: str, new_run: str, out_dir: str,
                 b2_run: Optional[str] = None, rot_run: Optional[str] = None) -> Dict[str, Any]:
-    """So B3-full W10 (cache cũ) với B3-full W14 (cache đã sửa) theo luật L2 + kiểm hợp lệ V5."""
+    """Compare B3-full W10 (old cache) with B3-full W14 (corrected cache) under rule L2 + validity check V5."""
     from src.eval.compare_runs import load_predictions, per_sample_scores
     test = _records(drive_root, "vitextvqa_official", "test")
     qimg = {r["question_id"]: str(r["image"]) for r in test}
     p_old, p_new = load_predictions(old_run), load_predictions(new_run)
     if [r["question_id"] for r in p_old] != [r["question_id"] for r in p_new] or len(p_old) != len(test):
-        raise ValueError("hai run không cùng tập / thứ tự câu hỏi full test -> DỪNG")
+        raise ValueError("the two runs do not share the same full-test question set / order -> STOP")
     ks = set(exif_keys(scan, sorted(set(qimg.values()))))
     aff = [i for i, r in enumerate(p_old) if qimg[r["question_id"]] in ks]
     unaff = [i for i, r in enumerate(p_old) if qimg[r["question_id"]] not in ks]
@@ -563,7 +563,7 @@ def run_compare(scan: Dict[str, Any], drive_root: str, old_run: str, new_run: st
     if b2_run:
         p_b2 = load_predictions(b2_run)
         if [r["question_id"] for r in p_b2] != [r["question_id"] for r in p_old]:
-            raise ValueError("run B2 không cùng thứ tự câu hỏi")
+            raise ValueError("B2 run does not have the same question order")
         s_b2 = per_sample_scores(p_b2)
         res["B2_to_B3full_old"] = _paired(s_b2, s_old, allidx, boot=False)
         res["B2_to_B3full_new"] = _paired(s_b2, s_new, allidx, boot=False)
@@ -571,7 +571,7 @@ def run_compare(scan: Dict[str, Any], drive_root: str, old_run: str, new_run: st
         p_rot = {r["question_id"]: r for r in load_predictions(rot_run)}
         miss = [p_new[i]["question_id"] for i in aff if p_new[i]["question_id"] not in p_rot]
         if miss:
-            raise ValueError(f"run ảnh xoay thiếu {len(miss)} câu, vd {miss[:3]}")
+            raise ValueError(f"the rotated-image run is missing {len(miss)} questions, e.g. {miss[:3]}")
         s_rot = per_sample_scores([p_rot[p_new[i]["question_id"]] for i in aff])
         s_new_aff = [s_new[i] for i in aff]
         res["descriptive_rotated_image_vs_new"] = _paired(s_new_aff, s_rot, list(range(len(aff))), boot=True)
@@ -585,12 +585,12 @@ def run_compare(scan: Dict[str, Any], drive_root: str, old_run: str, new_run: st
 
 
 # =============================================================================
-# 3) KIỂM THỬ OFFLINE
+# 3) OFFLINE TESTS
 # =============================================================================
 def _selftest() -> None:
     from PIL import Image
     with tempfile.TemporaryDirectory() as td:
-        # ảnh: 0 bình thường, 1 xoay 90° (o=6), 2 lật 180° (o=3), 3 ảnh lớn bình thường, 4 PNG không EXIF
+        # images: 0 normal, 1 rotated 90° (o=6), 2 flipped 180° (o=3), 3 large normal image, 4 PNG without EXIF
         def mk(name, size, o=None, fmt="JPEG"):
             p = os.path.join(td, name)
             im = Image.new("RGB", size, "white")
@@ -607,7 +607,7 @@ def _selftest() -> None:
                  "4.png": mk("4.png", (50, 40), None, "PNG")}
         sc = scan_images(paths)
         assert {k: v["o"] for k, v in sc.items()} == {"0.jpg": 1, "1.jpg": 6, "2.jpg": 3, "3.jpg": 1, "4.png": 1}
-        assert sc["1.jpg"]["w"] == 400 and sc["1.jpg"]["h"] == 300            # PIL: kích thước CHƯA xoay
+        assert sc["1.jpg"]["w"] == 400 and sc["1.jpg"]["h"] == 300            # PIL: size BEFORE rotation
         recs = [{"image": "0.jpg", "answers": ["a"]}, {"image": "1.jpg", "answers": ["b"]},
                 {"image": "1.jpg", "answers": ["c"]}, {"image": "2.jpg", "answers": ["d"]},
                 {"image": "3.jpg", "answers": ["e"]}]
@@ -616,20 +616,20 @@ def _selftest() -> None:
         assert st["exif_by_orientation"] == {"3": 1, "6": 1} and st["n_images_gt_ui_max_side"] == 1
         try:
             split_stats([{"image": "9.jpg"}], sc)
-            raise AssertionError("không chặn ảnh chưa quét")
+            raise AssertionError("unscanned image not blocked")
         except KeyError:
             pass
-        # bản sửa: đã xoay đúng, không còn cờ; bản nhỏ: cạnh dài 2048
+        # fixed copy: correctly rotated, no flag left; small copy: long side 2048
         p_fix, sz = fixed_copy(paths["1.jpg"], td)
         assert sz == (300, 400) and exif_orientation(p_fix) == 1 and Image.open(p_fix).size == (300, 400)
         p_s, sz2 = fixed_copy(paths["3.jpg"], td, max_side=UI_MAX_SIDE)
         assert max(sz2) == UI_MAX_SIDE
-        # chuỗi
+        # string
         assert text_sim("", "") == 1.0 and text_sim("abc", "") == 0.0 and text_sim("nhà thuốc", "nhà thuốc") == 1.0
         assert text_sim("whirs transly", "nhà thuốc an khang") < 0.5
         assert norm_text({"lines": [{"text": "NHÀ THUỐC,"}, {"text": "An Khang"}]}) == "nhà thuốc an khang"
         assert answer_in("nhà thuốc an khang", ["An Khang"]) and not answer_in("bán hàng", ["an"])
-        # mẫu cố định, gồm ảnh bắt buộc, chạy lại ra cùng kết quả
+        # fixed sample, includes the mandatory images, re-running gives the same result
         big = {f"{i}.jpg": {"o": (6 if i % 3 == 0 else 1), "w": 10, "h": 10} for i in range(60)}
         big["1849.jpg"] = {"o": 1, "w": 4000, "h": 3000}
         big["14277.jpg"] = {"o": 6, "w": 4000, "h": 3000}
@@ -639,8 +639,8 @@ def _selftest() -> None:
         g2 = choose_sample(big, te, tr, n_affected=12, n_control=5)
         assert g1 == g2 and "1849.jpg" in g1["control"] and "14277.jpg" in g1["affected"]
         assert all(big[k]["o"] != 1 for k in g1["affected"]) and all(big[k]["o"] == 1 for k in g1["control"])
-        assert sum(1 for k in g1["affected"] if k in te) == 10        # ưu tiên toàn bộ 10 ảnh EXIF≠1 của test
-        # vòng OCR lại với engine giả MÔ PHỎNG lỗi: chữ phụ thuộc kích thước ảnh nhìn thấy
+        assert sum(1 for k in g1["affected"] if k in te) == 10        # prefer all 10 EXIF≠1 images of the test set
+        # OCR re-run loop with a fake engine SIMULATING the bug: text depends on the visible image size
         class _Eng:
             info = {"engine": "mock-size"}
 
@@ -649,15 +649,15 @@ def _selftest() -> None:
                     w, h = im.size
                 return {"w": w, "h": h, "lines": [{"text": f"CHU {w} {h}", "conf": 0.9, "box": [0, 0, 1, 1]}]}
         meta1 = {"o": 6, "w": 400, "h": 300}
-        cache_bad = {"lines": [{"text": "whirs transly contracts"}]}           # cache rác
+        cache_bad = {"lines": [{"text": "whirs transly contracts"}]}           # junk cache
         r = reocr_one(_Eng(), "1.jpg", paths["1.jpg"], cache_bad, td, meta1)
         assert r["sim_fixed"] < 0.5 and r["text_fixed"] == "chu 300 400" and "sim_small" not in r
         cache_ok = {"lines": [{"text": "CHU 3000 1000"}]}
         r3 = reocr_one(_Eng(), "3.jpg", paths["3.jpg"], cache_ok, td, {"o": 1, "w": 3000, "h": 1000})
         assert r3["sim_asis"] == 1.0 and r3["sim_fixed"] == 1.0 and r3["sim_small"] < 1.0
         assert not [f for f in os.listdir(td) if f.endswith(".png") and "__" in f and f != os.path.basename(p_fix)
-                    and f != os.path.basename(p_s)], "file tạm chưa xoá"
-        # luật
+                    and f != os.path.basename(p_s)], "temporary file not deleted"
+        # rules
         ss = {"vitextvqa_official": {"test": {"n_questions": 1000, "n_questions_exif": 20},
                                      "train": {"n_questions": 1000, "n_questions_exif": 80}}}
         recs_v = ([{"image": f"a{i}", "sim_fixed": 0.1, "sim_asis": 0.1} for i in range(9)]
@@ -672,11 +672,11 @@ def _selftest() -> None:
         v2 = verdict(ss2, recs_v, grp)
         assert v2["L2"].startswith("≤ 1%") and v2["L3"].startswith("≤ 5%")
         recs_c = recs_v[:10] + [{"image": f"c{i}", "sim_fixed": (0.1 if i < 2 else 0.95)} for i in range(20)]
-        v3 = verdict(ss, recs_c, grp)                                # đối chứng lệch 10% -> không xác nhận
+        v3 = verdict(ss, recs_c, grp)                                # control off by 10% -> not confirmed
         assert not v3["L1_mechanism_confirmed"] and v3["L2"].startswith("KHÔNG ÁP DỤNG")
         v4 = verdict(ss, [], {"affected": [], "control": []})
         assert v4["L1"] == "KHÔNG CÓ ẢNH EXIF≠1 ĐỂ KIỂM" and not v4["L1_mechanism_confirmed"]
-        # thống kê đáp án∈OCR
+        # answer∈OCR statistics
         full = {"1.jpg": {"cache": "whirs", "fixed": "nhà thuốc an khang", "asis": "whirs"}}
         a = answer_stats([], ["1.jpg"], [{"image": "1.jpg", "answers": ["an khang"]}], full)
         assert a["cache"]["pct_answer_in_ocr"] == 0.0 and a["fixed"]["pct_answer_in_ocr"] == 100.0
@@ -686,7 +686,7 @@ def _selftest() -> None:
 
 
 def _selftest_step2() -> None:
-    """Bước 2 trên dữ liệu giả: dựng cache sửa (V1–V4), file con + ảnh xoay, so 2 run (V5, McNemar)."""
+    """Step 2 on synthetic data: build the corrected cache (V1–V4), the subset file + rotated images, compare 2 runs (V5, McNemar)."""
     from PIL import Image
     from src.data.ocr import EXIF_FIX, load_ocr_cache, save_ocr_cache
     saved = dict(EXPECTED_Q)
@@ -729,27 +729,27 @@ def _selftest_step2() -> None:
             assert m["pct_answer_in_ocr_test_fixed_images"] == {"old": 0.0, "new": 100.0}, m
             nc = load_ocr_cache(new_c)
             assert nc["images"]["0.jpg"]["lines"][0]["text"] == "CHU 30 40" and nc["images"]["5.jpg"]["lines"][0]["text"] == "CHU 40 30"
-            assert load_ocr_cache(old_c)["images"]["0.jpg"]["lines"][0]["text"] == "rac"      # cache cũ giữ nguyên
+            assert load_ocr_cache(old_c)["images"]["0.jpg"]["lines"][0]["text"] == "rac"      # old cache kept unchanged
             for bad_eng, msg in ((type("E", (), {"info": eng_info, "read": _Fixed.read}), "thiếu khoá exif"),
                                  (type("E", (), {"info": {**eng_info, "det_model": "x", "exif": EXIF_FIX},
                                                  "read": _Fixed.read}), "det_model khác")):
                 try:
                     run_fix_cache(scan, dr, img, old_c, new_c, bad_eng(), td, reocr)
-                    raise AssertionError(f"không chặn engine sai ({msg})")
+                    raise AssertionError(f"wrong engine not blocked ({msg})")
                 except ValueError:
                     pass
             try:
                 run_fix_cache(scan, dr, img, old_c, old_c, _Fixed(), td, reocr)
-                raise AssertionError("không chặn ghi đè cache cũ")
+                raise AssertionError("overwriting the old cache not blocked")
             except ValueError:
                 pass
             m2 = run_fix_cache(scan, dr, img, old_c, new_c, _Fixed(), td,
                                {"records": [{"image": n, "group": "affected", "text_fixed": "khac"} for n in names[:3]]})
             assert not m2["valid"] and not m2["V3_parity_step_b"]
-            # file con + ảnh xoay
+            # sub-file + rotated image
             sub = make_exif_subset(scan, dr, img, td, os.path.join(td, "rot"))
             assert sub["n_questions"] == 3 and Image.open(os.path.join(td, "rot", "0.jpg")).size == (30, 40)
-            # so 2 run: run mới đúng thêm 3 câu ảnh cờ xoay, câu còn lại giữ nguyên
+            # compare 2 runs: the new run gets 3 more rotated-image questions right, the rest unchanged
             def mkrun(name, preds):
                 d = os.path.join(td, name)
                 os.makedirs(d)
@@ -778,7 +778,7 @@ def _selftest_step2() -> None:
 # 4) CLI
 # =============================================================================
 def main() -> None:
-    ap = argparse.ArgumentParser(description="R-EXIF: cờ xoay EXIF có làm hỏng OCR cache không (W14)")
+    ap = argparse.ArgumentParser(description="R-EXIF: does the EXIF rotation flag corrupt the OCR cache? (W14)")
     ap.add_argument("--scan", action="store_true")
     ap.add_argument("--reocr", action="store_true")
     ap.add_argument("--analyze", action="store_true")
@@ -788,16 +788,16 @@ def main() -> None:
     ap.add_argument("--vivqa_images", default=None)
     ap.add_argument("--scan_json", default=None)
     ap.add_argument("--reocr_json", default=None)
-    ap.add_argument("--cache", default=None, help="mặc định data/vitextvqa_official/ocr/paddledet_vietocr.json")
+    ap.add_argument("--cache", default=None, help="default data/vitextvqa_official/ocr/paddledet_vietocr.json")
     ap.add_argument("--expect_cache_sha", default=None)
     ap.add_argument("--device", default="gpu")
     ap.add_argument("--out", default=None)
-    # bước 2 (L2)
-    ap.add_argument("--fix_cache", action="store_true", help="dựng cache MỚI: OCR lại ảnh có cờ xoay (engine đã sửa)")
-    ap.add_argument("--new_cache", default=None, help="mặc định data/vitextvqa_official/ocr/paddledet_vietocr_exiffix.json")
-    ap.add_argument("--make_subset", action="store_true", help="file data con (câu test ảnh cờ xoay) + ảnh đã xoay")
+    # step 2 (L2)
+    ap.add_argument("--fix_cache", action="store_true", help="build a NEW cache: re-OCR the images with a rotation flag (fixed engine)")
+    ap.add_argument("--new_cache", default=None, help="default data/vitextvqa_official/ocr/paddledet_vietocr_exiffix.json")
+    ap.add_argument("--make_subset", action="store_true", help="subset data file (test questions on rotation-flagged images) + rotated images")
     ap.add_argument("--rot_dir", default="/content/vitextvqa_exif_rotated")
-    ap.add_argument("--compare", action="store_true", help="so B3-full cache cũ vs cache đã sửa (L2 + V5)")
+    ap.add_argument("--compare", action="store_true", help="compare B3-full old cache vs corrected cache (L2 + V5)")
     ap.add_argument("--old_run", default=None)
     ap.add_argument("--new_run", default=None)
     ap.add_argument("--b2_run", default=None)
@@ -807,7 +807,7 @@ def main() -> None:
         _selftest()
         return
     if not a.out:
-        ap.error("cần --out")
+        ap.error("--out is required")
     os.makedirs(a.out, exist_ok=True)
     if a.scan:
         s = run_scan(a.drive_root, {"vitextvqa_official": a.vitextvqa_images, "vivqa": a.vivqa_images}, a.out)
@@ -838,7 +838,7 @@ def main() -> None:
                                             "V3_parity_step_b", "V4_engine", "parity", "sha256",
                                             "pct_answer_in_ocr_test_fixed_images")}, ensure_ascii=False))
         if not m["valid"]:
-            raise SystemExit("❌ cache đã sửa KHÔNG HỢP LỆ (xem manifest) -> không dùng cho eval")
+            raise SystemExit("❌ corrected cache is INVALID (see manifest) -> not used for eval")
     if a.make_subset:
         print(json.dumps(make_exif_subset(scan, a.drive_root, a.vitextvqa_images, a.out, a.rot_dir), ensure_ascii=False))
     if a.compare:

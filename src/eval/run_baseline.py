@@ -1,31 +1,31 @@
 """
-run_baseline.py — Inference script dùng chung cho mọi dataset của ViVQA-VLM.
+run_baseline.py — Inference script shared by every ViVQA-VLM dataset.
 
-Chạy 1 model (theo configs/qwen_lora.yaml) trên 1 file data đã chuẩn hoá, theo LÔ:
-  - mỗi lô ghi ngay lên Drive: <out_root>/<run_name>/chunks/chunk_XX.json (ghi .tmp rồi đổi tên)
-  - Colab rớt -> chạy lại đúng lệnh, lô đã xong tự bỏ qua (có kiểm tra id khớp)
-  - gộp -> tính EM / VQA-Acc / ANLS trên toàn bộ -> metrics.json + predictions.json
+Runs 1 model (per configs/qwen_lora.yaml) on 1 normalised data file, in BATCHES:
+  - each batch is written to Drive immediately: <out_root>/<run_name>/chunks/chunk_XX.json (written as .tmp then renamed)
+  - Colab disconnects -> re-run the same command, finished batches are skipped automatically (with an id check)
+  - merge -> compute EM / VQA-Acc / ANLS over everything -> metrics.json + predictions.json
 
-Dataset hỗ trợ:
-  vivqa               data/vivqa/test.json                                ảnh: chép Drive -> /content
-  vitextvqa_official  data/vitextvqa_official/test_subset2000_seed42.json ảnh: giải nén zip -> /content
+Supported datasets:
+  vivqa               data/vivqa/test.json                                images: copied from Drive -> /content
+  vitextvqa_official  data/vitextvqa_official/test_subset2000_seed42.json images: unzipped -> /content
 
-Cách chạy (Colab, GPU):
+How to run (Colab, GPU):
   !python -u -m src.eval.run_baseline --dataset vitextvqa_official \
         --run_name W05_zeroshot_qwen25vl_vitextvqa_test2000_seed42
-  (-u để log tiến độ hiện ngay, không bị dồn cuối)
-Biến thể backbone (W07 R1, chỉ để đối chiếu paper / ablation backbone — KHÔNG thay baseline):
-  --variant qwen2vl7b_paper   Qwen2-VL-7B-Instruct, bf16, không lượng tử, độ phân giải mặc định
-  --variant qwen2vl7b_b1cfg   Qwen2-VL-7B-Instruct, đúng cấu hình B1 (4-bit NF4, 512 token)
-  Config gốc vẫn phải đúng bản chốt W07; biến thể ghi đè TƯỜNG MINH và nằm trong run_signature.
-OCR-enhanced prompting (W08, ablation "có / không OCR"):
+  (-u so that progress logs appear immediately instead of at the end)
+Backbone variants (W07 R1, only for checking against the paper / backbone ablation — they do NOT replace the baseline):
+  --variant qwen2vl7b_paper   Qwen2-VL-7B-Instruct, bf16, no quantisation, default resolution
+  --variant qwen2vl7b_b1cfg   Qwen2-VL-7B-Instruct, exactly the B1 configuration (4-bit NF4, 512 tokens)
+  The base config must still be the frozen W07 version; variants override EXPLICITLY and are part of run_signature.
+OCR-enhanced prompting (W08, "with / without OCR" ablation):
   --mode ocr --ocr_backend paddleocr [--ocr_template v1 --ocr_max_chars 600 --ocr_min_conf 0.0]
-  -> đọc OCR cache <drive>/data/<dataset>/ocr/<backend>.json (tạo bằng `python -m src.data.ocr`);
-  ảnh thiếu trong cache = lỗi. Thiết lập OCR + dấu vân tay phần cache dùng nằm trong run_signature.
-Few-shot control (W07, ablation "zero-shot vs prompt-optimized vs QLoRA"):
-  --few_shot_k 5 [--few_shot_seed 42]  -> mode few_shot, k ví dụ (câu hỏi, đáp án) CHỈ CHỮ lấy từ TRAIN,
-  chọn tất định (chia đều theo question_type), ghi nguyên văn vào run_signature.
-Kiểm thử offline (không GPU, không mạng):
+  -> reads the OCR cache <drive>/data/<dataset>/ocr/<backend>.json (built with `python -m src.data.ocr`);
+  an image missing from the cache = error. The OCR settings + the fingerprint of the cache part used are part of run_signature.
+Few-shot control (W07, "zero-shot vs prompt-optimized vs QLoRA" ablation):
+  --few_shot_k 5 [--few_shot_seed 42]  -> few_shot mode, k TEXT-ONLY (question, answer) examples from TRAIN,
+  chosen deterministically (spread evenly over question_type), written verbatim into run_signature.
+Offline test (no GPU, no network):
   python -m src.eval.run_baseline --selftest
 """
 from __future__ import annotations
@@ -56,44 +56,44 @@ DATASETS = {
     "vitextvqa_official": {"data_rel": "data/vitextvqa_official/test_subset2000_seed42.json",
                            "train_rel": "data/vitextvqa_official/train.json"},
 }
-# Cấu hình chuẩn — chốt W07 trên GPU L4 (notebook 05, experiments/W07_config_freeze_L4_seed42/):
-#   bf16: không tràn số như fp16 (23/23 câu hỏng tái hiện trên cả T4 lẫn L4), nhanh hơn fp32 1,71×,
-#         thoái lui 1/50 câu đối chứng so với fp32 (luật định trước: <= 2).
-#   512 token: train ViTextVQA ở 1.280 token chậm 1,91× (luật định trước: chọn 1.280 nếu <= 1,5×).
-# Lịch sử: W05 dùng float16 (commit 37da80a) -> đã chứng minh gây lỗi, KHÔNG dùng để so sánh.
+# Standard configuration — frozen in W07 on an L4 GPU (notebook 05, experiments/W07_config_freeze_L4_seed42/):
+#   bf16: no overflow as with fp16 (23/23 broken questions reproduced on both T4 and L4), 1.71x faster than fp32,
+#         regression on 1/50 control questions compared with fp32 (pre-registered rule: <= 2).
+#   512 tokens: training ViTextVQA at 1,280 tokens is 1.91x slower (pre-registered rule: choose 1,280 if <= 1.5x).
+# History: W05 used float16 (commit 37da80a) -> shown to cause errors, NOT used for comparison.
 CANONICAL = {"max_pixels": 401408, "torch_dtype": "bfloat16"}
 CANONICAL_QUANT = {"load_in_4bit": True, "bnb_4bit_quant_type": "nf4", "bnb_4bit_compute_dtype": "bfloat16"}
 
-# W07 R1 — đối chiếu dòng "QwenVL-7b" ở Table 7 paper ViTextVQA (Nguyen et al., 2025; 100 câu test, zero-shot,
-# không công bố prompt/checkpoint; phần thân bài trích dẫn Qwen2-VL -> chọn Qwen2-VL-7B-Instruct).
-# Baseline của đề tài VẪN là Qwen2.5-VL-3B; các biến thể này chỉ dùng cho R1 và ablation "backbone khác nhau".
+# W07 R1 — compare with the "QwenVL-7b" row in Table 7 of the ViTextVQA paper (Nguyen et al., 2025; 100 test questions, zero-shot,
+# prompt/checkpoint not published; the paper body cites Qwen2-VL -> Qwen2-VL-7B-Instruct chosen).
+# The project baseline is STILL Qwen2.5-VL-3B; these variants are only used for R1 and the "different backbone" ablation.
 QWEN2VL7B = "Qwen/Qwen2-VL-7B-Instruct"
 MODEL_VARIANTS: Dict[str, Dict[str, Any]] = {
     "qwen2vl7b_paper": {
         "model": {"backbone": "qwen2_vl", "model_id": QWEN2VL7B, "torch_dtype": "bfloat16",
-                  "min_pixels": None, "max_pixels": None,          # None = mặc định của processor
-                  "oom_fallback_max_pixels": 1003520},             # 1.280 token; chỉ dùng khi 1 ảnh tràn VRAM (có ghi log)
+                  "min_pixels": None, "max_pixels": None,          # None = processor default
+                  "oom_fallback_max_pixels": 1003520},             # 1,280 tokens; used only when one image overflows VRAM (logged)
         "quantization": {"enabled": False},
         "why": "gần paper nhất có thể: bf16, không lượng tử, độ phân giải mặc định (paper không công bố cấu hình)",
     },
     "qwen2vl7b_b1cfg": {
         "model": {"backbone": "qwen2_vl", "model_id": QWEN2VL7B, "torch_dtype": "bfloat16",
                   "min_pixels": 200704, "max_pixels": 401408},
-        "quantization": None,                                      # None = giữ nguyên 4-bit NF4 của B1
+        "quantization": None,                                      # None = keep B1's 4-bit NF4
         "why": "đúng cấu hình B1 (4-bit NF4, 512 token, cùng prompt) -> ablation backbone 3B vs 7B",
     },
 }
 
 
 # --------------------------------------------------------------------------- #
-# Tiện ích
+# Utilities
 # --------------------------------------------------------------------------- #
 def _log(msg: str) -> None:
     print(msg, flush=True)
 
 
 def _write_json(path: str, obj: Any, indent: Optional[int] = None) -> None:
-    """Ghi .tmp rồi đổi tên -> không bao giờ để lại file dở dang."""
+    """Write .tmp then rename -> never leaves a half-written file."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fp:
@@ -121,7 +121,7 @@ def git_commit() -> str:
 # Config + model
 # --------------------------------------------------------------------------- #
 def load_config(path: str, mode: Optional[str] = None, check: bool = True) -> Dict[str, Any]:
-    """Đọc config; kiểm tra đúng bản chuẩn W05; tuỳ chọn ghi đè prompting.mode."""
+    """Read the config; check that it is the W05 canonical version; optionally override prompting.mode."""
     import yaml
     with open(path, encoding="utf-8") as fp:
         cfg = yaml.safe_load(fp)
@@ -129,22 +129,22 @@ def load_config(path: str, mode: Optional[str] = None, check: bool = True) -> Di
         m = cfg["model"]
         for k, v in CANONICAL.items():
             if m.get(k) != v:
-                raise ValueError(f"Config {k}={m.get(k)} khác bản chuẩn W07 ({v}) -> git pull?")
+                raise ValueError(f"Config {k}={m.get(k)} differs from the W07 canonical version ({v}) -> git pull?")
         q = cfg.get("quantization", {})
         for k, v in CANONICAL_QUANT.items():
             if q.get(k) != v:
-                raise ValueError(f"Config quantization.{k}={q.get(k)} khác bản chuẩn W07 ({v}) -> git pull?")
+                raise ValueError(f"Config quantization.{k}={q.get(k)} differs from the W07 canonical version ({v}) -> git pull?")
     if mode:
         cfg["prompting"]["mode"] = mode
     return cfg
 
 
 def apply_variant(cfg: Dict[str, Any], variant: Optional[str]) -> Dict[str, Any]:
-    """Ghi đè backbone theo MODEL_VARIANTS. variant=None -> trả cfg NGUYÊN VẸN (chữ ký B1/B2 không đổi)."""
+    """Override the backbone according to MODEL_VARIANTS. variant=None -> returns cfg UNCHANGED (B1/B2 signatures do not change)."""
     if variant is None:
         return cfg
     if variant not in MODEL_VARIANTS:
-        raise ValueError(f"--variant phải là một trong {list(MODEL_VARIANTS)}")
+        raise ValueError(f"--variant must be one of {list(MODEL_VARIANTS)}")
     v = MODEL_VARIANTS[variant]
     cfg = copy.deepcopy(cfg)
     cfg["model"].update(copy.deepcopy(v["model"]))
@@ -155,12 +155,12 @@ def apply_variant(cfg: Dict[str, Any], variant: Optional[str]) -> Dict[str, Any]
 
 
 def model_load_plan(cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """Phần thuần (không cần torch) của load_model: chọn lớp model, có lượng tử hay không, tham số processor."""
+    """Pure part (no torch needed) of load_model: model class choice, quantised or not, processor parameters."""
     m, q = cfg["model"], cfg.get("quantization", {}) or {}
     classes = {"qwen2_5_vl": "Qwen2_5_VLForConditionalGeneration", "qwen2_vl": "Qwen2VLForConditionalGeneration"}
     backbone = m.get("backbone", "qwen2_5_vl")
     if backbone not in classes:
-        raise ValueError(f"backbone '{backbone}' chưa hỗ trợ (có: {list(classes)})")
+        raise ValueError(f"backbone '{backbone}' not supported yet (available: {list(classes)})")
     quant = None
     if q.get("load_in_4bit"):
         quant = {k: q[k] for k in ("load_in_4bit", "bnb_4bit_quant_type",
@@ -171,7 +171,7 @@ def model_load_plan(cfg: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def load_model(cfg: Dict[str, Any]):
-    """Nạp model (4-bit nếu config bật) + processor đúng theo config/biến thể."""
+    """Load the model (4-bit if enabled in the config) + processor exactly as the config/variant specifies."""
     import torch
     import transformers
     from transformers import AutoProcessor, BitsAndBytesConfig
@@ -191,7 +191,7 @@ def load_model(cfg: Dict[str, Any]):
 
 
 def downscale_image(image_path: str, max_pixels: int, out_dir: str) -> Dict[str, Any]:
-    """Thu nhỏ ảnh (giữ tỉ lệ) để w*h <= max_pixels; lưu PNG (không nén mất mát thêm). Trả đường dẫn + kích thước."""
+    """Downscale the image (aspect ratio kept) so that w*h <= max_pixels; save as PNG (no further lossy compression). Returns path + size."""
     from PIL import Image
     img = Image.open(image_path).convert("RGB")
     w, h = img.size
@@ -214,9 +214,9 @@ def _oom_types():
 def with_oom_fallback(generate_fn: Callable, max_pixels: int, log_path: str,
                       oom_types: Optional[tuple] = None, tmp_dir: str = "/tmp/oom_fallback") -> Callable:
     """
-    Bọc generate_fn: nếu MỘT ảnh làm tràn VRAM (độ phân giải mặc định của Qwen2-VL rất cao),
-    thu ảnh đó về <= max_pixels rồi sinh lại, và GHI LẠI sự kiện vào log_path (để báo cáo, không giấu).
-    Ảnh không tràn VRAM -> giữ nguyên độ phân giải mặc định.
+    Wrap generate_fn: if ONE image overflows VRAM (Qwen2-VL's default resolution is very high),
+    downscale that image to <= max_pixels, regenerate, and RECORD the event in log_path (reported, not hidden).
+    Images that do not overflow VRAM -> keep the default resolution.
     """
     types = oom_types if oom_types is not None else _oom_types()
 
@@ -225,7 +225,7 @@ def with_oom_fallback(generate_fn: Callable, max_pixels: int, log_path: str,
             return generate_fn(model, processor, image_path, prompt_text, max_new_tokens=max_new_tokens)
         except types:
             pass
-        # Ra khỏi khối except rồi mới dọn: traceback của lượt hỏng còn giữ tensor lớn, phải nhả trước khi sinh lại
+        # Leave the except block before cleaning up: the traceback of the failed attempt still holds large tensors, release them before regenerating
         import gc
         gc.collect()
         try:
@@ -242,17 +242,17 @@ def with_oom_fallback(generate_fn: Callable, max_pixels: int, log_path: str,
         events.append({"image": os.path.basename(image_path), "orig_size": small["orig_size"],
                        "new_size": small["new_size"], "max_pixels": max_pixels})
         _write_json(log_path, events, indent=2)
-        _log(f"  ⚠ tràn VRAM ở {os.path.basename(image_path)} {small['orig_size']} -> chạy lại ở {small['new_size']}")
+        _log(f"  ⚠ VRAM overflow on {os.path.basename(image_path)} {small['orig_size']} -> rerunning at {small['new_size']}")
         return ans
     return wrapped
 
 
 def select_few_shot_examples(train: List[Dict[str, Any]], k: int, seed: int = 42) -> List[Dict[str, str]]:
     """
-    Chọn k ví dụ (question, answer) từ TRAIN, tất định theo seed:
-    nhóm theo question_type (sắp xếp tên), xáo từng nhóm bằng seed, rồi lấy lần lượt từng nhóm
-    (round-robin) -> ViVQA có đủ color/location/number/object; ViTextVQA (một loại) = ngẫu nhiên.
-    Bỏ mẫu không có đáp án; đáp án dùng answers[0] như lúc train QLoRA (khuôn đáp án của dataset).
+    Choose k (question, answer) examples from TRAIN, deterministic by seed:
+    group by question_type (names sorted), shuffle each group with the seed, then take from the groups in turn
+    (round-robin) -> ViVQA covers color/location/number/object; ViTextVQA (a single type) = random.
+    Samples without an answer are skipped; the answer is answers[0], as in QLoRA training (the dataset's answer format).
     """
     import random
     groups: Dict[str, List[Dict[str, Any]]] = {}
@@ -273,18 +273,18 @@ def select_few_shot_examples(train: List[Dict[str, Any]], k: int, seed: int = 42
             out.append(groups[t].pop())
         i += 1
     if len(out) < k:
-        raise ValueError(f"train chỉ có {len(out)} mẫu hợp lệ, cần {k}")
+        raise ValueError(f"train has only {len(out)} valid samples, {k} needed")
     return out
 
 
 # --------------------------------------------------------------------------- #
-# Ảnh
+# Image
 # --------------------------------------------------------------------------- #
 def sync_images(src: str, dst: str, label: str = "") -> str:
     """
-    Chép ảnh src -> dst, CHỈ chép file còn thiếu; mỗi file ghi tạm rồi đổi tên (không để lại file dở).
-    W07: bản cũ bỏ qua cả bước chép nếu dst đã tồn tại -> thư mục chép dở (Colab bị ngắt) làm
-    mất ảnh âm thầm. Giờ luôn đối chiếu tên file với nguồn, nên chạy lại là tự bù đủ.
+    Copy images src -> dst, copying ONLY the missing files; each file is written to a temp name then renamed (no partial files left).
+    W07: the old version skipped the copy entirely if dst already existed -> a half-copied folder (Colab disconnected)
+    silently lost images. Now file names are always compared with the source, so a re-run fills in everything.
     """
     names = sorted(n for n in os.listdir(src) if not n.startswith("."))
     os.makedirs(dst, exist_ok=True)
@@ -296,15 +296,15 @@ def sync_images(src: str, dst: str, label: str = "") -> str:
             tmp = os.path.join(dst, f".{n}.part")
             shutil.copyfile(os.path.join(src, n), tmp)
             os.replace(tmp, os.path.join(dst, n))
-        _log(f"  chép {len(missing)} ảnh {label} về {dst} (đã có sẵn {len(names) - len(missing)}) "
-             f"trong {time.time() - t0:.0f}s")
+        _log(f"  copied {len(missing)} {label} images to {dst} ({len(names) - len(missing)} already present) "
+             f"in {time.time() - t0:.0f}s")
     else:
-        _log(f"  [có sẵn] đủ {len(names)} ảnh {label} ở {dst}")
+        _log(f"  [exists] all {len(names)} {label} images in {dst}")
     return dst
 
 
 def prepare_images(dataset: str, drive_root: str) -> str:
-    """Đưa ảnh về đĩa Colab (/content) cho nhanh; trả thư mục chứa ảnh."""
+    """Copy the images to the Colab disk (/content) for speed; returns the image folder."""
     if dataset == "vivqa":
         return sync_images(os.path.join(drive_root, "data/vivqa/images"), "/content/vivqa_images", "ViVQA")
     if dataset == "vitextvqa_official":
@@ -312,34 +312,34 @@ def prepare_images(dataset: str, drive_root: str) -> str:
         info = ensure_images(zip_dir=os.path.join(drive_root, "data/vitextvqa_official"),
                              images_dir="/content/vitextvqa_images")
         return info["image_root"]
-    raise ValueError(f"dataset không hỗ trợ: {dataset}")
+    raise ValueError(f"unsupported dataset: {dataset}")
 
 
 # --------------------------------------------------------------------------- #
-# Chữ ký run: chặn việc "resume" lô cũ của cấu hình khác (vd W05 fp16) vào run mới
+# Run signature: prevents "resuming" old batches from another configuration (e.g. W05 fp16) into a new run
 # --------------------------------------------------------------------------- #
 SIGNATURE_FILE = "run_signature.json"
 
 
 def adapter_fingerprint(adapter_dir: str) -> Dict[str, Any]:
-    """Định danh adapter LoRA bằng nội dung (sha256 trọng số + config), không bằng đường dẫn."""
+    """Identify a LoRA adapter by content (sha256 of weights + config), not by path."""
     w = os.path.join(adapter_dir, "adapter_model.safetensors")
     c = os.path.join(adapter_dir, "adapter_config.json")
     if not (os.path.isfile(w) and os.path.isfile(c)):
-        raise FileNotFoundError(f"{adapter_dir} thiếu adapter_model.safetensors / adapter_config.json")
+        raise FileNotFoundError(f"{adapter_dir} is missing adapter_model.safetensors / adapter_config.json")
     return {"weights_sha256": _sha256(w), "config_sha256": _sha256(c),
             "weights_mb": round(os.path.getsize(w) / 1e6, 2)}
 
 
 def run_signature(cfg: Dict[str, Any], data_sha256: str, limit: Optional[int], chunk: int,
                   adapter: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Dấu vân tay của mọi thứ ảnh hưởng tới dự đoán. Khác chữ ký = run khác.
+    """Fingerprint of everything that affects the predictions. Different signature = different run.
 
-    adapter=None (zero-shot) -> payload GIỮ NGUYÊN như W07 B1, nên chữ ký B1 không đổi.
+    adapter=None (zero-shot) -> the payload is KEPT EXACTLY as in W07 B1, so the B1 signature does not change.
     """
     c = copy.deepcopy(cfg)
     c.get("run", {}).pop("name", None)
-    c.get("data", {}).pop("test_path", None)        # đường dẫn tuyệt đối đổi theo máy; nội dung đã có sha256
+    c.get("data", {}).pop("test_path", None)        # absolute paths vary by machine; the content already has a sha256
     payload = {"model": c.get("model"), "quantization": c.get("quantization"),
                "prompting": c.get("prompting"), "eval": c.get("eval"),
                "data_sha256": data_sha256, "limit": limit, "chunk": chunk}
@@ -351,29 +351,29 @@ def run_signature(cfg: Dict[str, Any], data_sha256: str, limit: Optional[int], c
 
 def check_or_write_signature(out_dir: str, sig: Dict[str, Any]) -> None:
     """
-    Lần đầu: ghi chữ ký. Lần sau: phải trùng.
-    Thư mục run CŨ đã có lô nhưng không có chữ ký (run trước W07) -> chặn, vì không chứng minh
-    được các lô đó chạy cùng cấu hình (vd lô W05 chạy fp16, config hiện tại bf16).
+    First time: write the signature. Later: it must match.
+    An OLD run folder that has batches but no signature (runs before W07) -> blocked, because it cannot be shown
+    that those batches used the same configuration (e.g. W05 batches ran in fp16, the current config is bf16).
     """
     path = os.path.join(out_dir, SIGNATURE_FILE)
     chunk_dir = os.path.join(out_dir, "chunks")
     if os.path.exists(path):
         with open(path, encoding="utf-8") as fp:
             if json.load(fp).get("sha256") != sig["sha256"]:
-                raise ValueError(f"{path} khác cấu hình/dữ liệu hiện tại -> dùng run_name mới")
+                raise ValueError(f"{path} differs from the current configuration/data -> use a new run_name")
         return
     if os.path.isdir(chunk_dir) and os.listdir(chunk_dir):
-        raise ValueError(f"{out_dir} đã có lô nhưng không có {SIGNATURE_FILE} (run trước W07) "
-                         f"-> KHÔNG chạy tiếp được; dùng run_name mới")
+        raise ValueError(f"{out_dir} already has batches but no {SIGNATURE_FILE} (run from before W07) "
+                         f"-> CANNOT be continued; use a new run_name")
     _write_json(path, sig, indent=2)
 
 
 # --------------------------------------------------------------------------- #
-# Chạy theo lô + gộp
+# Batched run + merge
 # --------------------------------------------------------------------------- #
 def run_chunks(samples: List[Dict[str, Any]], cfg: Dict[str, Any], out_dir: str, chunk: int,
                model, processor, generate_fn: Callable = generate_answer) -> int:
-    """Chạy từng lô, bỏ qua lô đã có (và kiểm tra id lô cũ khớp dữ liệu hiện tại)."""
+    """Run batch by batch, skipping batches already done (and checking that the old batch ids match the current data)."""
     chunk_dir = os.path.join(out_dir, "chunks")
     os.makedirs(chunk_dir, exist_ok=True)
     n_chunks = (len(samples) + chunk - 1) // chunk
@@ -385,22 +385,22 @@ def run_chunks(samples: List[Dict[str, Any]], cfg: Dict[str, Any], out_dir: str,
             with open(path, encoding="utf-8") as fp:
                 old_ids = [r["question_id"] for r in json.load(fp)["predictions"]]
             if old_ids != ids:
-                raise ValueError(f"{path} không khớp dữ liệu hiện tại (data/chunk đổi?) "
-                                 f"-> dùng run_name mới hoặc xoá thư mục chunks")
-            _log(f"[lô {k + 1}/{n_chunks}] đã có -> bỏ qua")
+                raise ValueError(f"{path} does not match the current data (data/chunk changed?) "
+                                 f"-> use a new run_name or delete the chunks folder")
+            _log(f"[batch {k + 1}/{n_chunks}] already present -> skipped")
             continue
         res = run_evaluation(model, processor, part, cfg, generate_fn=generate_fn, verbose_every=100)
         _write_json(path, {"predictions": res["predictions"],
                            "inference_time_sec": res["meta"]["inference_time_sec"],
                            "gpu": res["meta"]["hardware"]["gpu"]})
-        _log(f"[lô {k + 1}/{n_chunks}] xong {len(part)} mẫu | "
-             f"{res['meta']['inference_time_sec']:.0f}s | EM lô = {res['metrics']['exact_match']:.3f}")
+        _log(f"[batch {k + 1}/{n_chunks}] done {len(part)} samples | "
+             f"{res['meta']['inference_time_sec']:.0f}s | batch EM = {res['metrics']['exact_match']:.3f}")
     return n_chunks
 
 
 def merge_and_report(samples: List[Dict[str, Any]], cfg: Dict[str, Any], out_dir: str,
                      n_chunks: int, extra_meta: Dict[str, Any]) -> Dict[str, Any]:
-    """Gộp các lô, kiểm tra đủ + không trùng, tính metric toàn tập, ghi metrics/predictions."""
+    """Merge the batches, check completeness + no duplicates, compute whole-set metrics, write metrics/predictions."""
     records, total_time, gpus = [], 0.0, set()
     for k in range(n_chunks):
         with open(os.path.join(out_dir, "chunks", f"chunk_{k:02d}.json"), encoding="utf-8") as fp:
@@ -409,7 +409,7 @@ def merge_and_report(samples: List[Dict[str, Any]], cfg: Dict[str, Any], out_dir
         total_time += d["inference_time_sec"]
         gpus.add(d["gpu"])
     if [r["question_id"] for r in records] != [s["question_id"] for s in samples]:
-        raise ValueError("Dự đoán gộp không khớp danh sách mẫu (thiếu/thừa/sai thứ tự)")
+        raise ValueError("Merged predictions do not match the sample list (missing/extra/wrong order)")
 
     metrics = evaluate_predictions(
         [r["prediction"] for r in records], [r["answers"] for r in records],
@@ -462,24 +462,24 @@ def run(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
         ocr_min_conf: float = OCR_DEFAULTS["min_conf"],
         model=None, processor=None, generate_fn: Callable = generate_answer,
         check_config: bool = True) -> Dict[str, Any]:
-    """Toàn bộ quy trình. model/processor/generate_fn truyền vào được để kiểm thử offline."""
+    """The whole procedure. model/processor/generate_fn can be passed in for offline testing."""
     if dataset not in DATASETS:
-        raise ValueError(f"--dataset phải là một trong {list(DATASETS)}")
+        raise ValueError(f"--dataset must be one of {list(DATASETS)}")
     if variant and adapter:
-        raise ValueError("--adapter (train trên Qwen2.5-VL-3B) không dùng được với --variant (backbone khác)")
+        raise ValueError("--adapter (trained on Qwen2.5-VL-3B) cannot be used with --variant (different backbone)")
     data_file = data_file or os.path.join(drive_root, DATASETS[dataset]["data_rel"])
     out_dir = os.path.join(out_root or os.path.join(drive_root, "experiments"), run_name)
-    cfg = copy.deepcopy(load_config(config, mode=mode, check=check_config))   # config gốc phải đúng bản chốt
-    cfg = apply_variant(cfg, variant)                                            # rồi mới ghi đè tường minh
+    cfg = copy.deepcopy(load_config(config, mode=mode, check=check_config))   # the base config must be the frozen version
+    cfg = apply_variant(cfg, variant)                                            # and only then override explicitly
     use_ocr = cfg["prompting"]["mode"] in OCR_MODES
     if (ocr_backend or ocr_cache) and not use_ocr:
-        raise ValueError("--ocr_backend/--ocr_cache chỉ dùng với --mode ocr (tránh tưởng đã bật OCR mà không)")
+        raise ValueError("--ocr_backend/--ocr_cache can only be used with --mode ocr (avoids believing OCR is on when it is not)")
     if use_ocr and not (ocr_backend or ocr_cache):
-        raise ValueError("--mode ocr cần --ocr_backend (vd paddleocr) hoặc --ocr_cache")
+        raise ValueError("--mode ocr requires --ocr_backend (e.g. paddleocr) or --ocr_cache")
     if use_ocr and few_shot_k:
-        raise ValueError("--few_shot_k và --mode ocr là hai ablation riêng, không chạy chung")
+        raise ValueError("--few_shot_k and --mode ocr are two separate ablations and cannot be combined")
     if few_shot_k:
-        # ví dụ nằm trong cfg["prompting"] -> tự vào run_signature; zero-shot không có khoá này -> chữ ký B1/B2 không đổi
+        # examples live in cfg["prompting"] -> automatically part of run_signature; zero-shot has no such key -> B1/B2 signatures unchanged
         train_file = train_file or os.path.join(drive_root, DATASETS[dataset]["train_rel"])
         train = load_vivqa(train_file, image_dir="")
         cfg["prompting"]["mode"] = "few_shot"
@@ -487,7 +487,7 @@ def run(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
         cfg["prompting"]["few_shot"] = {"k": few_shot_k, "seed": few_shot_seed, "train_sha256": _sha256(train_file),
                                         "selection": "round-robin theo question_type, xáo bằng seed; answers[0]"}
     cfg["run"]["name"] = run_name
-    cfg.setdefault("data", {})                     # run_evaluation ghi meta từ mục này
+    cfg.setdefault("data", {})                     # run_evaluation writes meta from this section
     cfg["data"]["dataset_name"] = dataset
     cfg["data"]["test_path"] = data_file
 
@@ -503,18 +503,18 @@ def run(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
     samples = load_vivqa(data_file, image_dir=image_dir, max_samples=limit)
     missing = [s["image_path"] for s in samples if not os.path.exists(s["image_path"])]
     if missing:
-        raise FileNotFoundError(f"{len(missing)} ảnh thiếu, vd {missing[0]}")
-    _log(f"   {len(samples)} mẫu, ảnh đủ")
+        raise FileNotFoundError(f"{len(missing)} images missing, e.g. {missing[0]}")
+    _log(f"   {len(samples)} samples, all images present")
     ocr_stats = None
     if use_ocr:
-        # Gắn OCR TRƯỚC khi tính chữ ký: thiết lập OCR nằm trong cfg["prompting"]["ocr"] -> vào chữ ký
+        # Attach OCR BEFORE computing the signature: OCR settings live in cfg["prompting"]["ocr"] -> part of the signature
         ocr_path = ocr_cache or default_cache_path(drive_root, dataset, ocr_backend)
         ocr_stats = setup_ocr_prompting(cfg, samples, ocr_path, template=ocr_template,
                                         max_chars=ocr_max_chars, min_conf=ocr_min_conf)
         _log(f"   OCR: {ocr_path} | {cfg['prompting']['ocr']['backend']} | template {ocr_template} | "
              f"max_chars {ocr_max_chars} | min_conf {ocr_min_conf}")
-        _log(f"        {ocr_stats['pct_samples_with_text']}% mẫu có chữ | TB {ocr_stats['mean_chars']} ký tự | "
-             f"{ocr_stats['pct_samples_truncated']}% bị cắt")
+        _log(f"        {ocr_stats['pct_samples_with_text']}% samples with text | mean {ocr_stats['mean_chars']} chars | "
+             f"{ocr_stats['pct_samples_truncated']}% truncated")
     data_sha = _sha256(data_file)
     ad_info = None
     if adapter:
@@ -524,14 +524,14 @@ def run(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
 
     real_model = model is None
     if model is None:
-        _log("   nạp model...")
+        _log("   loading model...")
         model, processor = load_model(cfg)
         if adapter:
-            # Cùng model gốc 4-bit như B1, chỉ GẮN THÊM LoRA đã train -> khác B1 đúng một biến
+            # Same 4-bit base model as B1, only the trained LoRA is ADDED -> differs from B1 by exactly one variable
             from peft import PeftModel
             model = PeftModel.from_pretrained(model, adapter)
             model.eval()
-            _log("   đã gắn adapter LoRA (PEFT, chỉ suy luận)")
+            _log("   LoRA adapter attached (PEFT, inference only)")
     oom_log = os.path.join(out_dir, "oom_fallbacks.json")
     if cfg["model"].get("oom_fallback_max_pixels"):
         generate_fn = with_oom_fallback(generate_fn, cfg["model"]["oom_fallback_max_pixels"], oom_log,
@@ -562,14 +562,14 @@ def run(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
     })
     mt = result["metrics"]
     f1_txt = f" | token-F1 (phụ)={mt['token_f1']:.4f}" if "token_f1" in mt else ""
-    _log(f"== KẾT QUẢ: EM={mt['exact_match']:.4f} | VQA-Acc={mt['vqa_accuracy']:.4f} | "
+    _log(f"== RESULT: EM={mt['exact_match']:.4f} | VQA-Acc={mt['vqa_accuracy']:.4f} | "
          f"ANLS={mt['anls']:.4f}{f1_txt} | {result['meta']['inference_time_sec']}s")
-    _log(f"   đã lưu -> {out_dir}")
+    _log(f"   saved -> {out_dir}")
     return result
 
 
 # --------------------------------------------------------------------------- #
-# Kiểm thử offline
+# Offline tests
 # --------------------------------------------------------------------------- #
 def _selftest() -> None:
     import tempfile
@@ -596,66 +596,66 @@ def _selftest() -> None:
         def fake_gen(model, processor, image_path, prompt_text, max_new_tokens=32):
             calls.append(image_path)
             i = int(os.path.basename(image_path).split(".")[0])
-            return "Màu đỏ" if i % 2 else "2"          # đúng hết sau chuẩn hoá
+            return "Màu đỏ" if i % 2 else "2"          # all correct after normalisation
 
         common = dict(dataset="vivqa", run_name="t", drive_root=td, data_file=data,
                       out_root=os.path.join(td, "exp"), config=cfg_path, chunk=3, image_dir=img,
                       model="fake", processor="fake", generate_fn=fake_gen)
         r1 = run(**common)
         assert r1["meta"]["num_samples"] == 7 and abs(r1["metrics"]["exact_match"] - 1.0) < 1e-9
-        assert abs(r1["metrics"]["token_f1"] - 1.0) < 1e-9, "token_f1 (metric phụ) phải được tính"
+        assert abs(r1["metrics"]["token_f1"] - 1.0) < 1e-9, "token_f1 (secondary metric) must be computed"
         assert len(calls) == 7 and r1["meta"]["data_file_sha256"] == _sha256(data)
 
-        # resume: chạy lại -> không gọi model thêm lần nào
+        # resume: re-run -> the model is not called again
         calls.clear()
         run(**common)
-        assert calls == [], "resume phải bỏ qua các lô đã có"
+        assert calls == [], "resume must skip the batches already present"
 
-        # mất 1 lô -> chỉ chạy lại đúng lô đó
+        # one batch lost -> only that batch is re-run
         os.remove(os.path.join(td, "exp", "t", "chunks", "chunk_01.json"))
         calls.clear()
         run(**common)
         assert len(calls) == 3
 
-        # đổi dữ liệu mà giữ run_name -> phải báo lỗi, không trộn kết quả
+        # data changed with the same run_name -> must raise an error, results are never mixed
         recs[0]["question_id"] = "test_X"
         _write_json(data, recs)
         try:
             run(**common)
-            raise AssertionError("không phát hiện lô cũ lệch dữ liệu")
-        except ValueError as exc:   # chữ ký (sha256 dữ liệu) chặn trước; lớp kiểm tra id lô là lớp thứ hai
-            assert "khác cấu hình/dữ liệu" in str(exc) or "không khớp" in str(exc), exc
+            raise AssertionError("old batch inconsistent with the data not detected")
+        except ValueError as exc:   # the signature (sha256 of the data) blocks first; the batch-id check is the second layer
+            assert "differs from the current configuration/data" in str(exc) or "does not match" in str(exc), exc
 
-        # đổi CẤU HÌNH (vd prompt) mà giữ run_name -> chữ ký lệch -> chặn
+        # CONFIGURATION changed (e.g. prompt) with the same run_name -> signature mismatch -> blocked
         recs[0]["question_id"] = "test_0"
         _write_json(data, recs)
         try:
             run(**{**common, "mode": "prompt_optimized"})
-            raise AssertionError("không phát hiện chạy tiếp với cấu hình khác")
+            raise AssertionError("continuing with a different configuration not detected")
         except ValueError as exc:
-            assert "chữ ký" in str(exc) or "khác cấu hình" in str(exc), exc
+            assert "signature" in str(exc) or "differs from the current configuration" in str(exc), exc
 
-        # thư mục run cũ (trước W07): có lô nhưng không có chữ ký -> chặn
+        # old run folder (before W07): has batches but no signature -> blocked
         legacy = os.path.join(td, "exp", "legacy", "chunks")
         os.makedirs(legacy)
         _write_json(os.path.join(legacy, "chunk_00.json"), {"predictions": []})
         try:
             run(**{**common, "run_name": "legacy"})
-            raise AssertionError("không chặn thư mục run cũ không có chữ ký")
+            raise AssertionError("old run folder without a signature not blocked")
         except ValueError as exc:
-            assert "không có" in str(exc), exc
+            assert "but no" in str(exc), exc
 
-        # config sai bản chuẩn -> chặn
+        # config differs from the standard -> blocked
         bad = cfg_path.replace("cfg.yaml", "bad.yaml")
         with open(cfg_path, encoding="utf-8") as fp:
             open(bad, "w", encoding="utf-8").write(fp.read().replace("401408", "1003520"))
         try:
             load_config(bad)
-            raise AssertionError("không chặn config sai")
+            raise AssertionError("wrong config not blocked")
         except ValueError:
             pass
 
-        # dtype cũ của W05 (float16) -> phải bị chặn, kể cả khi chỉ sai ở phần lượng tử hoá
+        # the old W05 dtype (float16) -> must be blocked, even when only the quantisation part is wrong
         for old, new in [("torch_dtype: bfloat16", "torch_dtype: float16"),
                          ("bnb_4bit_compute_dtype: bfloat16", "bnb_4bit_compute_dtype: float16")]:
             bad2 = cfg_path.replace("cfg.yaml", "bad2.yaml")
@@ -663,10 +663,10 @@ def _selftest() -> None:
                 open(bad2, "w", encoding="utf-8").write(fp.read().replace(old, new))
             try:
                 load_config(bad2)
-                raise AssertionError(f"không chặn config sai ({new})")
+                raise AssertionError(f"wrong config not blocked ({new})")
             except ValueError:
                 pass
-    # adapter: chữ ký zero-shot giữ nguyên như W07 B1; có adapter -> chữ ký khác; thiếu file -> báo lỗi
+    # adapter: the zero-shot signature stays as in W07 B1; with an adapter -> a different signature; missing file -> error
     import tempfile as _tf
     base_cfg = {"run": {"name": "x"}, "model": {"m": 1}, "quantization": {"q": 1},
                 "prompting": {"mode": "zero_shot"}, "eval": {"e": 1}}
@@ -675,7 +675,7 @@ def _selftest() -> None:
     with _tf.TemporaryDirectory() as ad:
         try:
             adapter_fingerprint(ad)
-            raise AssertionError("không báo thiếu adapter")
+            raise AssertionError("missing adapter not reported")
         except FileNotFoundError:
             pass
         open(os.path.join(ad, "adapter_model.safetensors"), "wb").write(b"w1")
@@ -684,21 +684,21 @@ def _selftest() -> None:
         s1 = run_signature(base_cfg, "sha", None, 500, adapter={"path": "/x", **f1})
         open(os.path.join(ad, "adapter_model.safetensors"), "wb").write(b"w2")
         s2 = run_signature(base_cfg, "sha", None, 500, adapter={"path": "/y", **adapter_fingerprint(ad)})
-        assert s1["sha256"] != s0["sha256"] and s1["sha256"] != s2["sha256"], "adapter phải đổi chữ ký"
+        assert s1["sha256"] != s0["sha256"] and s1["sha256"] != s2["sha256"], "the adapter must change the signature"
     _log("adapter signature OK")
-    # sync_images: thư mục đích chép dở (thiếu file + file .part rác) -> chạy lại phải bù đủ, đúng nội dung
+    # sync_images: half-copied target folder (missing files + junk .part files) -> a re-run must fill in everything with the right content
     with _tf.TemporaryDirectory() as root:
         src, dst = os.path.join(root, "src"), os.path.join(root, "dst")
         os.makedirs(src); os.makedirs(dst)
         for i in range(5):
             open(os.path.join(src, f"{i}.jpg"), "w").write(f"img{i}")
         open(os.path.join(dst, "0.jpg"), "w").write("img0")
-        open(os.path.join(dst, ".3.jpg.part"), "w").write("rác")
+        open(os.path.join(dst, ".3.jpg.part"), "w").write("junk")
         sync_images(src, dst, "test")
         got = sorted(n for n in os.listdir(dst) if not n.startswith("."))
         assert got == [f"{i}.jpg" for i in range(5)], got
         assert open(os.path.join(dst, "4.jpg")).read() == "img4"
-        sync_images(src, dst, "test")      # lần 2: không chép gì
+        sync_images(src, dst, "test")      # 2nd time: nothing copied
     _log("sync_images OK")
     _selftest_variants()
     _selftest_few_shot()
@@ -707,7 +707,7 @@ def _selftest() -> None:
 
 
 def _selftest_ocr() -> None:
-    """W08 OCR: prompt khác zero-shot đúng 1 dòng; chữ ký riêng và đổi theo thiết lập; ảnh thiếu OCR = lỗi."""
+    """W08 OCR: the prompt differs from zero-shot by exactly 1 line; own signature that changes with the settings; image without OCR = error."""
     import tempfile
     from src.data.ocr import MockOCREngine, build_ocr_cache, images_of, load_ocr_cache, save_ocr_cache
     with tempfile.TemporaryDirectory() as td:
@@ -742,47 +742,47 @@ def _selftest_ocr() -> None:
         zs_prompt = prompts[0]
         assert zs_prompt == "Câu hỏi: hỏi 0?" and r0["meta"]["ocr"] is None
         prompts.clear()
-        r = run(**common, run_name="ocr", mode="ocr", ocr_backend="mock")     # đường dẫn cache mặc định
+        r = run(**common, run_name="ocr", mode="ocr", ocr_backend="mock")     # default cache path
         assert prompts[0] == "Văn bản đọc được trong ảnh: MOCK 0.jpg | dòng hai\n" + zs_prompt, prompts[0]
         assert r["meta"]["prompting_mode"] == "ocr" and r["meta"]["ocr"]["backend"] == "mock"
         assert r["meta"]["ocr"]["stats"]["n_images"] == 4 and r["meta"]["ocr"]["template"] == "v1"
         sig = lambda n: json.load(open(os.path.join(td, "exp", n, SIGNATURE_FILE), encoding="utf-8"))
         assert sig("zs")["sha256"] != sig("ocr")["sha256"] and "ocr" not in sig("zs")["prompting"]
-        # đổi ngưỡng tin cậy, giữ run_name -> chữ ký lệch -> chặn; run mới thì dòng conf thấp bị lọc
+        # confidence threshold changed with the same run_name -> signature mismatch -> blocked; in a new run low-conf lines are filtered
         try:
             run(**common, run_name="ocr", mode="ocr", ocr_backend="mock", ocr_min_conf=0.5)
-            raise AssertionError("không chặn đổi thiết lập OCR")
+            raise AssertionError("changing the OCR settings not blocked")
         except ValueError:
             pass
         prompts.clear()
         run(**common, run_name="ocr_c05", mode="ocr", ocr_backend="mock", ocr_min_conf=0.5)
         assert prompts[0] == "Văn bản đọc được trong ảnh: MOCK 0.jpg\n" + zs_prompt, prompts[0]
-        # resume run OCR: không gọi model lại; cache thêm ảnh khác KHÔNG làm lệch chữ ký
+        # resuming an OCR run: the model is not called again; extra images in the cache do NOT change the signature
         c = load_ocr_cache(cache)
         c["images"]["99.jpg"] = {"lines": [{"text": "z", "conf": 1.0}]}
         save_ocr_cache(c, cache)
         prompts.clear()
         run(**common, run_name="ocr", mode="ocr", ocr_backend="mock")
         assert prompts == []
-        # sai cách dùng -> lỗi rõ ràng
+        # wrong usage -> clear error
         for bad in [dict(mode="ocr"), dict(ocr_backend="mock"), dict(mode="ocr", ocr_backend="mock", few_shot_k=2)]:
             try:
                 run(**common, run_name="bad", **bad)
-                raise AssertionError(f"không chặn {bad}")
+                raise AssertionError(f"{bad} not blocked")
             except ValueError:
                 pass
         c["images"].pop("2.jpg")
         save_ocr_cache(c, cache)
         try:
             run(**common, run_name="ocr_missing", mode="ocr", ocr_backend="mock")
-            raise AssertionError("không chặn ảnh thiếu OCR")
+            raise AssertionError("image without OCR not blocked")
         except KeyError:
             pass
     _log("ocr OK")
 
 
 def _selftest_few_shot() -> None:
-    """Few-shot control: chọn ví dụ tất định + chia đều loại câu hỏi; prompt có ví dụ; chữ ký riêng; meta ghi ví dụ."""
+    """Few-shot control: deterministic example selection + balanced across question types; prompt with examples; own signature; meta records the examples."""
     import tempfile
     from PIL import Image
     train = [{"question": f"màu {i}?", "answers": [f"đỏ{i}"], "question_type": "color"} for i in range(20)] + \
@@ -790,10 +790,10 @@ def _selftest_few_shot() -> None:
             [{"question": f"ở đâu {i}?", "answers": [f"bếp{i}"], "question_type": "location"} for i in range(3)] + \
             [{"question": "rỗng?", "answers": [""], "question_type": "location"}]
     e1, e2 = select_few_shot_examples(train, 5, 42), select_few_shot_examples(train, 5, 42)
-    assert e1 == e2 and len(e1) == 5, "phải tất định"
-    assert e1 != select_few_shot_examples(train, 5, 7), "seed khác -> ví dụ khác"
+    assert e1 == e2 and len(e1) == 5, "must be deterministic"
+    assert e1 != select_few_shot_examples(train, 5, 7), "different seed -> different examples"
     kinds = [x["question"].split()[0] for x in e1]
-    assert {"màu", "mấy", "ở"} <= set(kinds), kinds          # đủ 3 loại câu hỏi
+    assert {"màu", "mấy", "ở"} <= set(kinds), kinds          # all 3 question types present
     assert all(x["answer"] for x in e1)
     with tempfile.TemporaryDirectory() as td:
         img = os.path.join(td, "img")
@@ -831,16 +831,16 @@ def _selftest_few_shot() -> None:
         sz = json.load(open(os.path.join(td, "exp", "zs", SIGNATURE_FILE), encoding="utf-8"))["sha256"]
         sf = json.load(open(os.path.join(td, "exp", "fs", SIGNATURE_FILE), encoding="utf-8"))
         assert sz != sf["sha256"] and sf["prompting"]["few_shot_examples"] == e1
-        try:                                       # cùng thư mục, đổi seed -> ví dụ khác -> chữ ký lệch -> chặn
+        try:                                       # same folder, seed changed -> different examples -> signature mismatch -> blocked
             run(**common, run_name="fs", few_shot_k=5, few_shot_seed=7, train_file=trainf)
-            raise AssertionError("không chặn đổi ví dụ few-shot")
+            raise AssertionError("changing the few-shot examples not blocked")
         except ValueError:
             pass
     _log("few-shot OK")
 
 
 def _selftest_variants() -> None:
-    """W07 R1: biến thể backbone + dự phòng tràn VRAM + chữ ký B1/B2 đã lưu không đổi."""
+    """W07 R1: backbone variants + VRAM-overflow fallback + saved B1/B2 signatures unchanged."""
     import tempfile
     import yaml
     base = yaml.safe_load("run: {name: x, seed: 42}\n"
@@ -850,30 +850,30 @@ def _selftest_variants() -> None:
                           "bnb_4bit_use_double_quant: true, bnb_4bit_compute_dtype: bfloat16}\n"
                           "prompting: {mode: zero_shot, max_new_tokens: 32}\n"
                           "eval: {primary_metrics: [exact_match], anls_threshold: 0.5}\n")
-    # variant=None -> không đụng cfg; kế hoạch nạp = đúng B1 (Qwen2.5-VL, 4-bit, 512 token)
+    # variant=None -> cfg untouched; loading plan = exactly B1 (Qwen2.5-VL, 4-bit, 512 tokens)
     assert apply_variant(base, None) is base
     p0 = model_load_plan(base)
     assert p0["model_class"] == "Qwen2_5_VLForConditionalGeneration" and p0["quant"]["bnb_4bit_quant_type"] == "nf4"
     assert p0["processor_kwargs"] == {"min_pixels": 200704, "max_pixels": 401408}
-    # paper: Qwen2-VL, KHÔNG lượng tử, processor mặc định, có ngưỡng dự phòng
+    # paper: Qwen2-VL, NO quantisation, default processor, with a fallback threshold
     cp = apply_variant(base, "qwen2vl7b_paper")
     pp = model_load_plan(cp)
     assert pp["model_class"] == "Qwen2VLForConditionalGeneration" and pp["model_id"] == QWEN2VL7B
     assert pp["quant"] is None and pp["processor_kwargs"] == {}, pp
     assert cp["model"]["oom_fallback_max_pixels"] == 1003520 and base["model"]["model_id"].endswith("3B-Instruct")
-    # b1cfg: Qwen2-VL nhưng giữ 4-bit NF4 + 512 token của B1
+    # b1cfg: Qwen2-VL but with B1's 4-bit NF4 + 512 tokens
     cb = apply_variant(base, "qwen2vl7b_b1cfg")
     pb = model_load_plan(cb)
     assert pb["model_class"] == "Qwen2VLForConditionalGeneration" and pb["quant"] == p0["quant"]
     assert pb["processor_kwargs"] == p0["processor_kwargs"] and "oom_fallback_max_pixels" not in cb["model"]
     sigs = {run_signature(c, "sha", None, 500)["sha256"] for c in (base, cp, cb)}
-    assert len(sigs) == 3, "mỗi biến thể phải có chữ ký riêng"
+    assert len(sigs) == 3, "each variant must have its own signature"
     try:
         apply_variant(base, "khong_co")
-        raise AssertionError("không chặn biến thể lạ")
+        raise AssertionError("unknown variant not blocked")
     except ValueError:
         pass
-    # chữ ký các run W07 đã lưu trong repo phải tái tạo y hệt từ config hiện tại (không làm hỏng resume B1/B2)
+    # the signatures of W07 runs stored in the repo must be reproduced exactly from the current config (does not break B1/B2 resume)
     cfg_path = os.path.join(REPO_ROOT, "configs/qwen_lora.yaml")
     checked = 0
     for run_name in ("W07_B1_zeroshot_qwen25vl_vitextvqa_test2000_bf16_L4_seed42",
@@ -886,9 +886,9 @@ def _selftest_variants() -> None:
             assert run_signature(cfg, saved["data_sha256"], saved["limit"], saved["chunk"],
                                  adapter=saved.get("adapter"))["sha256"] == saved["sha256"], run_name
             checked += 1
-    _log(f"variant OK (chữ ký đã lưu khớp: {checked}/2)")
+    _log(f"variant OK (saved signatures match: {checked}/2)")
 
-    # dự phòng tràn VRAM: ảnh lớn "tràn" -> thu nhỏ, sinh lại, ghi log; ảnh nhỏ giữ nguyên
+    # VRAM overflow fallback: an "overflowing" large image -> downscale, regenerate, log; small images unchanged
     from PIL import Image
     with tempfile.TemporaryDirectory() as td:
         big, small = os.path.join(td, "big.jpg"), os.path.join(td, "small.jpg")
@@ -900,7 +900,7 @@ def _selftest_variants() -> None:
             w, h = Image.open(image_path).size
             seen.append((os.path.basename(image_path), w * h))
             if w * h > 2_000_000:
-                raise MemoryError("giả lập CUDA OOM")
+                raise MemoryError("simulate CUDA OOM")
             return "ok"
 
         log = os.path.join(td, "oom_fallbacks.json")
@@ -911,7 +911,7 @@ def _selftest_variants() -> None:
         assert len(ev) == 1 and ev[0]["image"] == "big.jpg" and ev[0]["new_size"][0] * ev[0]["new_size"][1] <= 1003520
         assert seen[-1][1] <= 1003520 and seen[0] == ("small.jpg", 640 * 480)
 
-        # chạy trọn run() với biến thể + model giả: meta ghi biến thể, log OOM; adapter + biến thể bị chặn
+        # run the whole run() with a variant + fake model: meta records the variant, logs OOM; adapter + variant is blocked
         img = os.path.join(td, "img")
         os.makedirs(img)
         recs = []
@@ -934,50 +934,50 @@ def _selftest_variants() -> None:
         assert r["meta"]["backbone"] == "qwen2_vl" and r["meta"]["quantization"]["4bit"] is None
         assert r["meta"]["oom_fallback_images"] == ["2.jpg"] and r["metrics"]["exact_match"] == 1.0
         try:
-            run(**{**common, "run_name": "r1"})            # cùng thư mục, bỏ biến thể -> chữ ký lệch -> chặn
-            raise AssertionError("không chặn trộn biến thể")
+            run(**{**common, "run_name": "r1"})            # same folder, variant removed -> signature mismatch -> blocked
+            raise AssertionError("mixed variants not blocked")
         except ValueError:
             pass
         try:
             run(**{**common, "run_name": "r1x"}, variant="qwen2vl7b_b1cfg", adapter="/x")
-            raise AssertionError("không chặn adapter + biến thể")
+            raise AssertionError("adapter + variant not blocked")
         except ValueError:
             pass
     _log("oom fallback OK")
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Inference/eval theo lô, resume được (ViVQA-VLM).")
+    ap = argparse.ArgumentParser(description="Batched, resumable inference/eval (ViVQA-VLM).")
     ap.add_argument("--dataset", choices=list(DATASETS))
-    ap.add_argument("--run_name", help="Tên thư mục kết quả, vd W05_zeroshot_qwen25vl_vitextvqa_test2000_seed42")
+    ap.add_argument("--run_name", help="Output folder name, e.g. W05_zeroshot_qwen25vl_vitextvqa_test2000_seed42")
     ap.add_argument("--drive_root", default=DEFAULT_DRIVE_ROOT)
-    ap.add_argument("--data_file", default=None, help="Ghi đè file data mặc định của dataset")
-    ap.add_argument("--out_root", default=None, help="Mặc định <drive_root>/experiments")
+    ap.add_argument("--data_file", default=None, help="Override the dataset's default data file")
+    ap.add_argument("--out_root", default=None, help="Default <drive_root>/experiments")
     ap.add_argument("--config", default=os.path.join(REPO_ROOT, "configs/qwen_lora.yaml"))
-    ap.add_argument("--mode", default=None, help="Ghi đè prompting.mode (zero_shot, ocr, ...)")
+    ap.add_argument("--mode", default=None, help="Override prompting.mode (zero_shot, ocr, ...)")
     ap.add_argument("--chunk", type=int, default=500)
-    ap.add_argument("--limit", type=int, default=None, help="Chỉ lấy N mẫu đầu (thử nhanh)")
+    ap.add_argument("--limit", type=int, default=None, help="Take only the first N samples (quick test)")
     ap.add_argument("--adapter", default=None,
-                    help="Thư mục adapter LoRA (vd <drive>/adapters/<run>/epoch_1) -> đánh giá B2; bỏ trống = zero-shot")
+                    help="LoRA adapter folder (e.g. <drive>/adapters/<run>/epoch_1) -> evaluate B2; empty = zero-shot")
     ap.add_argument("--variant", default=None, choices=list(MODEL_VARIANTS),
-                    help="Backbone khác cho R1/ablation (vd qwen2vl7b_paper); bỏ trống = baseline Qwen2.5-VL-3B")
+                    help="Alternative backbone for R1/ablation (e.g. qwen2vl7b_paper); empty = baseline Qwen2.5-VL-3B")
     ap.add_argument("--few_shot_k", type=int, default=None,
-                    help="Few-shot control: số ví dụ (chỉ chữ) lấy từ train; bỏ trống = zero-shot")
+                    help="Few-shot control: number of (text-only) examples taken from train; empty = zero-shot")
     ap.add_argument("--few_shot_seed", type=int, default=42)
-    ap.add_argument("--ocr_backend", default=None, help="Backend của OCR cache (paddleocr | paddledet_vietocr); cần --mode ocr")
-    ap.add_argument("--ocr_cache", default=None, help="Ghi đè đường dẫn OCR cache")
-    ap.add_argument("--ocr_template", default=OCR_DEFAULTS["template"], help="Mẫu dòng OCR trong prompt (v1 | v2)")
-    ap.add_argument("--ocr_max_chars", type=int, default=OCR_DEFAULTS["max_chars"], help="Cắt văn bản OCR quá N ký tự")
-    ap.add_argument("--ocr_min_conf", type=float, default=OCR_DEFAULTS["min_conf"], help="Bỏ dòng OCR có độ tin cậy < ngưỡng")
+    ap.add_argument("--ocr_backend", default=None, help="Backend of the OCR cache (paddleocr | paddledet_vietocr); requires --mode ocr")
+    ap.add_argument("--ocr_cache", default=None, help="Override the OCR cache path")
+    ap.add_argument("--ocr_template", default=OCR_DEFAULTS["template"], help="OCR line template in the prompt (v1 | v2)")
+    ap.add_argument("--ocr_max_chars", type=int, default=OCR_DEFAULTS["max_chars"], help="Truncate OCR text beyond N characters")
+    ap.add_argument("--ocr_min_conf", type=float, default=OCR_DEFAULTS["min_conf"], help="Drop OCR lines with confidence < threshold")
     ap.add_argument("--image_dir", default=None,
-                    help="Thư mục ảnh thay cho bản chép về /content (W14: ảnh đã xoay theo EXIF). Không vào run_signature")
+                    help="Image folder used instead of the /content copy (W14: EXIF-rotated images). Not part of run_signature")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
         _selftest()
         return
     if not a.dataset or not a.run_name:
-        ap.error("cần --dataset và --run_name (trừ khi --selftest)")
+        ap.error("--dataset and --run_name are required (unless --selftest)")
     run(a.dataset, a.run_name, drive_root=a.drive_root, data_file=a.data_file, out_root=a.out_root,
         config=a.config, mode=a.mode, chunk=a.chunk, limit=a.limit, adapter=a.adapter, variant=a.variant,
         few_shot_k=a.few_shot_k, few_shot_seed=a.few_shot_seed,

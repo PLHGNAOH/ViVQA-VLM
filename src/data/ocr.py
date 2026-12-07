@@ -1,28 +1,28 @@
 """
-ocr.py — Trích & CACHE văn bản trong ảnh (OCR) cho OCR-enhanced prompting (W08).
+ocr.py — Extracts & CACHES the text in images (OCR) for OCR-enhanced prompting (W08).
 
-VÌ SAO TÁCH RIÊNG & CACHE:
-    - Đề cương yêu cầu ablation "with / without OCR-enhanced prompting". OCR chậm và kết quả
-      có thể đổi theo phiên bản thư viện -> OCR MỌI ảnh MỘT LẦN, lưu ra JSON, rồi mọi run
-      (eval lẫn train) chỉ TRA CỨU cache -> cùng đầu vào OCR cho run baseline và run cải tiến.
-    - Chạy OCR ở phiên Colab RIÊNG (thư viện OCR không cần có trong phiên chạy VLM).
+WHY SEPARATE & CACHED:
+    - The proposal requires the ablation "with / without OCR-enhanced prompting". OCR is slow and its output
+      may change with library versions -> OCR EVERY image ONCE, save it to JSON, then every run
+      (eval and training) only LOOKS UP the cache -> the baseline and the improved runs get the same OCR input.
+    - OCR runs in a SEPARATE Colab session (the OCR libraries are not needed in the VLM session).
 
-BACKEND (PaddleOCR 3.x — `pip install paddleocr` hiện chỉ còn bản 3.x, API khác 2.x):
-    - "paddleocr"        : pipeline PaddleOCR(lang="vi") = dò chữ + đọc chữ (model Latin).
-    - "paddledet_vietocr": PaddleOCR chỉ DÒ hộp chữ (cùng model dò) + VietOCR ĐỌC tiếng Việt.
-    - "mock"             : engine giả để kiểm thử offline (không cần cài gì).
+BACKENDS (PaddleOCR 3.x — `pip install paddleocr` now only ships 3.x, whose API differs from 2.x):
+    - "paddleocr"        : PaddleOCR(lang="vi") pipeline = text detection + recognition (Latin model).
+    - "paddledet_vietocr": PaddleOCR only DETECTS text boxes (same detection model) + VietOCR RECOGNISES Vietnamese.
+    - "mock"             : fake engine for offline tests (nothing to install).
 
-ĐỊNH DẠNG CACHE (v2) — một file / backend, vd <drive>/data/vitextvqa_official/ocr/paddleocr.json:
-    {"format": "vivqa-vlm/ocr-cache/v2", "backend": ..., "engine_info": {phiên bản, tên model, thiết bị},
-     "images": {"<tên_ảnh>": {"w":..,"h":..,"lines":[{"text","conf","box":[x0,y0,x1,y1]}]}},
-     "timing": {"images": n, "sec": tổng}}
-    Lưu cả conf + box -> sau này lọc theo ngưỡng tin cậy / phân tích "sai vùng" KHÔNG cần OCR lại.
-    Cache key = TÊN FILE ẢNH (ViTextVQA: 16.762 ảnh, tên không trùng giữa các split).
+CACHE FORMAT (v2) — one file per backend, e.g. <drive>/data/vitextvqa_official/ocr/paddleocr.json:
+    {"format": "vivqa-vlm/ocr-cache/v2", "backend": ..., "engine_info": {versions, model names, device},
+     "images": {"<image_name>": {"w":..,"h":..,"lines":[{"text","conf","box":[x0,y0,x1,y1]}]}},
+     "timing": {"images": n, "sec": total}}
+    conf + box are stored too -> filtering by confidence / "wrong region" analysis later needs NO new OCR.
+    Cache key = IMAGE FILE NAME (ViTextVQA: 16,762 images, names are unique across splits).
 
-Chạy (Colab, phiên riêng cho OCR):
+Run (Colab, separate OCR session):
     python -m src.data.ocr --dataset vitextvqa_official --backend paddleocr --device gpu \
-        --files dev_subset300_seed42.json --limit_images 100        # đo tốc độ trước
-Kiểm thử offline:
+        --files dev_subset300_seed42.json --limit_images 100        # measure speed first
+Offline test:
     python -m src.data.ocr --selftest
 """
 from __future__ import annotations
@@ -38,10 +38,10 @@ CACHE_FORMAT = "vivqa-vlm/ocr-cache/v2"
 DEFAULT_DRIVE_ROOT = "/content/drive/MyDrive/ViVQA-VLM"
 DATASET_DIRS = {"vivqa": "data/vivqa", "vitextvqa_official": "data/vitextvqa_official"}
 OCR_SUBDIR = "ocr"
-# Mặc định cho prompt (chọn lại trên dev ở W08 bước 5; giá trị dùng thật ghi vào run_signature)
+# Prompt defaults (re-selected on dev in W08 step 5; the values actually used are written to run_signature)
 OCR_DEFAULTS = {"template": "v1", "max_chars": 600, "min_conf": 0.0}
-MAX_ERROR_FRAC = 0.01        # > 1% ảnh OCR lỗi -> dừng (giống ngưỡng loại mẫu khi train)
-FAIL_FAST_N = 20             # W11: N ảnh ĐẦU của một lần chạy đều lỗi -> lỗi cài đặt -> dừng, KHÔNG lưu ảnh lỗi
+MAX_ERROR_FRAC = 0.01        # > 1% of images with OCR errors -> stop (same threshold as dropping samples in training)
+FAIL_FAST_N = 20             # W11: the FIRST N images of a run all fail -> installation error -> stop, do NOT store failed images
 
 
 def default_cache_path(drive_root: str, dataset: str, backend: str) -> str:
@@ -49,10 +49,10 @@ def default_cache_path(drive_root: str, dataset: str, backend: str) -> str:
 
 
 # =============================================================================
-# 1) HÀM THUẦN (kiểm thử được không cần thư viện OCR)
+# 1) PURE FUNCTIONS (testable without the OCR libraries)
 # =============================================================================
 def poly_to_box(poly: Any) -> List[int]:
-    """Đa giác 4 điểm (list hoặc numpy) -> hộp thẳng [x0, y0, x1, y1] (số nguyên)."""
+    """4-point polygon (list or numpy) -> axis-aligned box [x0, y0, x1, y1] (integers)."""
     pts = [(float(p[0]), float(p[1])) for p in poly]
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
     return [int(min(xs)), int(min(ys)), int(round(max(xs))), int(round(max(ys)))]
@@ -60,9 +60,9 @@ def poly_to_box(poly: Any) -> List[int]:
 
 def sort_reading_order(boxes: List[List[int]]) -> List[int]:
     """
-    Thứ tự đọc (trên -> dưới, trái -> phải) cho các hộp chữ: gom hộp có tâm dọc gần nhau
-    (lệch < nửa chiều cao trung vị) vào cùng một dòng, rồi xếp từng dòng theo x.
-    Trả danh sách CHỈ SỐ theo thứ tự đọc.
+    Reading order (top -> bottom, left -> right) for text boxes: boxes whose vertical centres are close
+    (difference < half the median height) are grouped into one line, then each line is sorted by x.
+    Returns the list of INDICES in reading order.
     """
     if not boxes:
         return []
@@ -84,14 +84,14 @@ def sort_reading_order(boxes: List[List[int]]) -> List[int]:
 
 def lines_from_paddle3(res: Any) -> List[Dict[str, Any]]:
     """
-    Kết quả 1 ảnh của PaddleOCR 3.x (OCRResult, truy cập như dict):
-        rec_texts (list str), rec_scores (list float), rec_polys (list đa giác) — đã theo thứ tự đọc.
+    The result for one image from PaddleOCR 3.x (OCRResult, accessed like a dict):
+        rec_texts (list str), rec_scores (list float), rec_polys (list of polygons) — already in reading order.
     """
     texts = list(res["rec_texts"]) if res is not None else []
     scores = list(res["rec_scores"]) if texts else []
     polys = list(res["rec_polys"]) if texts else []
     if not (len(texts) == len(scores) == len(polys)):
-        raise ValueError(f"PaddleOCR trả số phần tử lệch nhau: {len(texts)}/{len(scores)}/{len(polys)}")
+        raise ValueError(f"PaddleOCR returned mismatched element counts: {len(texts)}/{len(scores)}/{len(polys)}")
     out = []
     for t, c, p in zip(texts, scores, polys):
         t = str(t).strip()
@@ -102,9 +102,9 @@ def lines_from_paddle3(res: Any) -> List[Dict[str, Any]]:
 
 def lines_to_texts(entry: Dict[str, Any], max_chars: Optional[int], min_conf: float = 0.0) -> Tuple[List[str], bool]:
     """
-    Các dòng OCR của 1 ảnh -> list chuỗi đưa vào prompt.
-    Lọc conf < min_conf (conf None = giữ), giữ thứ tự đọc, CẮT khi độ dài ghép (" | ") vượt max_chars.
-    Trả (texts, đã_bị_cắt).
+    The OCR lines of one image -> list of strings for the prompt.
+    Filter conf < min_conf (conf None = keep), keep the reading order, TRUNCATE when the joined length (" | ") exceeds max_chars.
+    Returns (texts, was_truncated).
     """
     from src.prompting.builder import OCR_JOINER
     kept = [ln["text"].strip() for ln in entry.get("lines", [])
@@ -116,7 +116,7 @@ def lines_to_texts(entry: Dict[str, Any], max_chars: Optional[int], min_conf: fl
     for t in kept:
         add = len(t) + (len(OCR_JOINER) if out else 0)
         if used + add > max_chars:
-            if not out:                      # một dòng duy nhất đã quá dài -> cắt dòng đó
+            if not out:                      # a single line is already too long -> truncate that line
                 out.append(t[:max_chars])
             return out, True
         out.append(t)
@@ -125,17 +125,17 @@ def lines_to_texts(entry: Dict[str, Any], max_chars: Optional[int], min_conf: fl
 
 
 # =============================================================================
-# 2) CACHE: đọc / ghi an toàn / tóm tắt
+# 2) CACHE: read / safe write / summary
 # =============================================================================
 def _normalize_entry(v: Any) -> Dict[str, Any]:
-    """Chấp nhận định dạng cũ (list chuỗi) -> {lines:[{text, conf=None}]}."""
+    """Accept the old format (list of strings) -> {lines:[{text, conf=None}]}."""
     if isinstance(v, list):
         return {"lines": [{"text": str(t), "conf": None} for t in v if str(t).strip()]}
     return v
 
 
 def load_ocr_cache(cache_path: str) -> Dict[str, Any]:
-    """Đọc cache (v2 hoặc cũ {ảnh: [chuỗi]}); không có file -> cache rỗng."""
+    """Read the cache (v2 or the old {image: [strings]}); no file -> empty cache."""
     if not cache_path or not os.path.exists(cache_path):
         return {"format": CACHE_FORMAT, "backend": None, "engine_info": {}, "images": {}, "timing": {}}
     with open(cache_path, "r", encoding="utf-8") as f:
@@ -148,7 +148,7 @@ def load_ocr_cache(cache_path: str) -> Dict[str, Any]:
 
 
 def save_ocr_cache(cache: Dict[str, Any], cache_path: str) -> None:
-    """Ghi .tmp rồi đổi tên -> Colab ngắt giữa lúc ghi cũng không làm hỏng cache."""
+    """Write .tmp then rename -> a Colab disconnect in the middle of a write cannot corrupt the cache."""
     os.makedirs(os.path.dirname(cache_path) or ".", exist_ok=True)
     tmp = cache_path + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
@@ -157,30 +157,30 @@ def save_ocr_cache(cache: Dict[str, Any], cache_path: str) -> None:
 
 
 def cache_fingerprint(cache: Dict[str, Any], keys: Iterable[str]) -> str:
-    """sha256 của đúng phần cache mà run dùng (các ảnh trong keys) -> cache lớn thêm không đổi chữ ký run cũ."""
+    """sha256 of exactly the cache part a run uses (the images in keys) -> a growing cache does not change old run signatures."""
     imgs = cache["images"]
     part = {k: imgs[k].get("lines", []) for k in sorted(set(keys))}
     return hashlib.sha256(json.dumps(part, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 # =============================================================================
-# 3) GẮN OCR VÀO MẪU (dùng chung cho run_baseline và train_qlora)
+# 3) ATTACH OCR TO SAMPLES (shared by run_baseline and train_qlora)
 # =============================================================================
 def attach_ocr(samples: List[Dict[str, Any]], cache: Dict[str, Any], max_chars: Optional[int],
                min_conf: float = 0.0) -> Dict[str, Any]:
     """
-    Gắn s["ocr_texts"] cho từng mẫu. Ảnh không có trong cache -> BÁO LỖI (không âm thầm
-    chạy như zero-shot). Ảnh OCR lỗi > 1% -> báo lỗi. Trả thống kê để ghi vào log.
+    Attach s["ocr_texts"] to each sample. Image missing from the cache -> RAISE AN ERROR (never silently
+    run as zero-shot). Failed OCR images > 1% -> error. Returns statistics for the log.
     """
     imgs = cache["images"]
     keys = [os.path.basename(s["image_path"]) for s in samples]
     missing = sorted({k for k in keys if k not in imgs})
     if missing:
-        raise KeyError(f"{len(missing)} ảnh chưa có trong OCR cache, vd {missing[:3]} -> chạy OCR cho các file này trước")
+        raise KeyError(f"{len(missing)} images are not in the OCR cache yet, e.g. {missing[:3]} -> run OCR on these files first")
     uniq = sorted(set(keys))
     n_err = sum(1 for k in uniq if imgs[k].get("error"))
     if uniq and n_err / len(uniq) > MAX_ERROR_FRAC:
-        raise ValueError(f"{n_err}/{len(uniq)} ảnh OCR bị lỗi (> {MAX_ERROR_FRAC:.0%}) -> kiểm tra cache")
+        raise ValueError(f"{n_err}/{len(uniq)} images failed OCR (> {MAX_ERROR_FRAC:.0%}) -> check the cache")
     with_text, truncated, chars = 0, 0, []
     for s, k in zip(samples, keys):
         texts, cut = lines_to_texts(imgs[k], max_chars, min_conf)
@@ -200,15 +200,15 @@ def setup_ocr_prompting(cfg: Dict[str, Any], samples: List[Dict[str, Any]], cach
                         template: str = OCR_DEFAULTS["template"], max_chars: Optional[int] = OCR_DEFAULTS["max_chars"],
                         min_conf: float = OCR_DEFAULTS["min_conf"]) -> Dict[str, Any]:
     """
-    Nạp cache + gắn OCR vào mẫu + ghi thiết lập OCR vào cfg["prompting"]["ocr"].
-    Vì nằm trong cfg["prompting"], mọi thứ ảnh hưởng prompt (backend, model OCR, phần cache dùng,
-    template, ngưỡng) tự vào run_signature -> đổi bất kỳ thứ gì cũng thành run khác.
+    Load the cache + attach OCR to samples + write the OCR settings to cfg["prompting"]["ocr"].
+    Because they live in cfg["prompting"], everything that affects the prompt (backend, OCR model, cache part used,
+    template, threshold) automatically enters run_signature -> changing anything makes it a different run.
     """
     from src.prompting.builder import OCR_TEMPLATES
     if template not in OCR_TEMPLATES:
-        raise ValueError(f"--ocr_template phải là một trong {sorted(OCR_TEMPLATES)}")
+        raise ValueError(f"--ocr_template must be one of {sorted(OCR_TEMPLATES)}")
     if not os.path.exists(cache_path):
-        raise FileNotFoundError(f"Không thấy OCR cache {cache_path} -> chạy `python -m src.data.ocr` trước")
+        raise FileNotFoundError(f"OCR cache {cache_path} not found -> run `python -m src.data.ocr` first")
     cache = load_ocr_cache(cache_path)
     stats = attach_ocr(samples, cache, max_chars, min_conf)
     info = cache.get("engine_info") or {}
@@ -222,19 +222,19 @@ def setup_ocr_prompting(cfg: Dict[str, Any], samples: List[Dict[str, Any]], cach
 
 
 # =============================================================================
-# 4) ENGINE OCR (import trễ: máy không cài paddle vẫn import được module này)
+# 4) OCR ENGINE (lazy import: this module still imports on machines without paddle)
 # =============================================================================
 class BaseOCREngine:
     backend = "base"
     info: Dict[str, Any] = {}
 
     def read(self, image_path: str) -> Dict[str, Any]:
-        """Trả {"w", "h", "lines": [{"text", "conf", "box"}]} theo thứ tự đọc."""
+        """Returns {"w", "h", "lines": [{"text", "conf", "box"}]} in reading order."""
         raise NotImplementedError
 
 
 class MockOCREngine(BaseOCREngine):
-    """Engine giả: chữ cố định theo tên file -> kiểm thử vòng cache/resume offline."""
+    """Fake engine: fixed text keyed by file name -> offline test of the cache/resume loop."""
     backend = "mock"
 
     def __init__(self, **_kw):
@@ -250,7 +250,7 @@ def _require_paddleocr3():
     import paddleocr
     major = int(str(paddleocr.__version__).split(".")[0])
     if major < 3:
-        raise RuntimeError(f"Cần paddleocr >= 3 (đang có {paddleocr.__version__}) -> pip install -U paddleocr")
+        raise RuntimeError(f"paddleocr >= 3 is required (found {paddleocr.__version__}) -> pip install -U paddleocr")
     return paddleocr
 
 
@@ -264,16 +264,16 @@ def _paddle_version() -> Optional[str]:
 
 def _make_text_detection(po: Any, det_model: str, device: str) -> Any:
     """
-    Model dò chữ. W11: trên CPU, Paddle 3.3 + oneDNN (MKL-DNN) lỗi với mọi ảnh
-    ("ConvertPirAttribute2RuntimeAttribute not support", notebook 19 lần 1) -> CPU thì TẮT oneDNN.
-    GPU: giữ nguyên lời gọi cũ (cùng cấu hình với cache ViTextVQA W08–W10).
+    Text detection model. W11: on CPU, Paddle 3.3 + oneDNN (MKL-DNN) fails on every image
+    ("ConvertPirAttribute2RuntimeAttribute not support", notebook 19 first attempt) -> on CPU oneDNN is DISABLED.
+    GPU: keep the old call (same configuration as the W08–W10 ViTextVQA cache).
     """
     if device.startswith("gpu"):
         return po.TextDetection(model_name=det_model, device=device)
     try:
         return po.TextDetection(model_name=det_model, device=device, enable_mkldnn=False)
     except TypeError as e:
-        raise RuntimeError(f"paddleocr {po.__version__} không nhận enable_mkldnn -> không chạy CPU an toàn được: {e}")
+        raise RuntimeError(f"paddleocr {po.__version__} does not accept enable_mkldnn -> cannot run safely on CPU: {e}")
 
 
 def _image_size(image_path: str) -> Tuple[int, int]:
@@ -282,11 +282,11 @@ def _image_size(image_path: str) -> Tuple[int, int]:
         return im.size
 
 
-EXIF_FIX = "transpose-v1 (W14 R-EXIF)"     # ghi vào engine_info của engine đã sửa
+EXIF_FIX = "transpose-v1 (W14 R-EXIF)"     # written into engine_info of the fixed engine
 
 
 def exif_orientation_of(image_path: str) -> int:
-    """Cờ EXIF Orientation (1 = bình thường; thiếu / không hợp lệ -> 1)."""
+    """EXIF Orientation flag (1 = normal; missing / invalid -> 1)."""
     from PIL import Image
     with Image.open(image_path) as im:
         try:
@@ -298,13 +298,13 @@ def exif_orientation_of(image_path: str) -> int:
 
 def oriented_image(image_path: str) -> Tuple[Any, Optional[str]]:
     """
-    W14 (luật R-EXIF, L1 xác nhận): Paddle đọc ảnh bằng OpenCV, mà OpenCV TỰ XOAY theo cờ EXIF; PIL thì KHÔNG.
-    Trước W14, ảnh có cờ xoay bị dò hộp trên ảnh đã xoay nhưng cắt trên ảnh chưa xoay -> chữ rác
-    (164/165 ảnh lệch cache, 0/200 ảnh đối chứng).
-    Trả (ảnh PIL RGB dùng để CẮT, đường dẫn đưa cho Paddle DÒ):
-      - ảnh không có cờ xoay -> (ảnh gốc, None): Paddle vẫn đọc file gốc -> GIỮ NGUYÊN hành vi W08–W10;
-      - ảnh có cờ xoay      -> (ảnh đã xoay, PNG tạm không còn cờ): OpenCV và PIL nhìn CÙNG một ảnh.
-    Người gọi phải xoá file PNG tạm (nếu có).
+    W14 (rule R-EXIF, L1 confirmed): Paddle reads images with OpenCV, and OpenCV ROTATES by the EXIF flag automatically; PIL does NOT.
+    Before W14, images with a rotation flag had their boxes detected on the rotated image but cropped from the unrotated image -> garbage text
+    (164/165 images differ from the cache, 0/200 control images).
+    Returns (PIL RGB image used for CROPPING, path given to Paddle for DETECTION):
+      - image without a rotation flag -> (original image, None): Paddle still reads the original file -> W08–W10 behaviour KEPT;
+      - image with a rotation flag    -> (rotated image, temporary PNG without the flag): OpenCV and PIL see the SAME image.
+    The caller must delete the temporary PNG (if any).
     """
     import tempfile
     from PIL import Image, ImageOps
@@ -319,7 +319,7 @@ def oriented_image(image_path: str) -> Tuple[Any, Optional[str]]:
 
 
 class PaddleOCREngine(BaseOCREngine):
-    """PaddleOCR 3.x pipeline đầy đủ, lang='vi' (dò + đọc). Tắt xoay/nắn tài liệu: ảnh cảnh thật, không phải scan."""
+    """Full PaddleOCR 3.x pipeline, lang='vi' (detection + recognition). Document rotation/unwarping disabled: real scene photos, not scans."""
     backend = "paddleocr"
 
     def __init__(self, device: str = "gpu", lang: str = "vi"):
@@ -341,9 +341,9 @@ class PaddleOCREngine(BaseOCREngine):
 
 class PaddleDetVietOCREngine(BaseOCREngine):
     """
-    PaddleOCR 3.x CHỈ dò hộp chữ (cùng model dò với backend "paddleocr" -> chỉ khác phần ĐỌC)
-    + VietOCR (vgg_transformer) đọc từng hộp. Cài VietOCR bằng `pip install --no-deps vietocr`
-    + `pip install gdown einops` (bản PyPI khoá pillow==10.2.0 sẽ hạ cấp Pillow của Colab).
+    PaddleOCR 3.x ONLY detects text boxes (same detection model as the "paddleocr" backend -> only the RECOGNITION part differs)
+    + VietOCR (vgg_transformer) reads each box. Install VietOCR with `pip install --no-deps vietocr`
+    + `pip install gdown einops` (the PyPI release pins pillow==10.2.0 and would downgrade Colab's Pillow).
     """
     backend = "paddledet_vietocr"
 
@@ -351,7 +351,7 @@ class PaddleDetVietOCREngine(BaseOCREngine):
         po = _require_paddleocr3()
         from vietocr.tool.config import Cfg
         from vietocr.tool.predictor import Predictor
-        if det_model is None:                           # lấy đúng model dò mà pipeline lang='vi' dùng
+        if det_model is None:                           # take exactly the detection model used by the lang='vi' pipeline
             det_model, _ = po.PaddleOCR._get_ocr_model_names(None, lang, None)
         self._det = _make_text_detection(po, det_model, device)
         vcfg = Cfg.load_config_from_name("vgg_transformer")
@@ -362,12 +362,12 @@ class PaddleDetVietOCREngine(BaseOCREngine):
                      "paddlepaddle": _paddle_version(), "lang": lang,
                      "device": device, "det_model": det_model, "rec_model": "vietocr/vgg_transformer",
                      "vietocr_config": "vgg_transformer, beamsearch=False", "exif": EXIF_FIX}
-        if not device.startswith("gpu"):                # chỉ ghi khi chạy CPU -> info bản GPU giữ nguyên như W08–W10
+        if not device.startswith("gpu"):                # written only when running on CPU -> the GPU info stays as in W08–W10
             self.info["det_mkldnn"] = False
 
     def read(self, image_path: str) -> Dict[str, Any]:
         import time as _time
-        img, tmp_png = oriented_image(image_path)       # W14: dò và cắt trên CÙNG một ảnh (xem oriented_image)
+        img, tmp_png = oriented_image(image_path)       # W14: detect and crop on the SAME image (see oriented_image)
         t_det0 = _time.perf_counter()
         try:
             det = self._det.predict(tmp_png or image_path)
@@ -397,35 +397,35 @@ ENGINES = {"mock": MockOCREngine, "paddleocr": PaddleOCREngine, "paddledet_vieto
 
 def get_ocr_engine(backend: str = "paddleocr", device: str = "gpu") -> BaseOCREngine:
     if backend not in ENGINES:
-        raise ValueError(f"backend OCR không hợp lệ: '{backend}' (có: {sorted(ENGINES)})")
+        raise ValueError(f"invalid OCR backend: '{backend}' (available: {sorted(ENGINES)})")
     return ENGINES[backend](device=device)
 
 
 # =============================================================================
-# 5) XÂY CACHE (resume được: bỏ qua ảnh đã có)
+# 5) BUILD THE CACHE (resumable: skips images already done)
 # =============================================================================
 def build_ocr_cache(images: Dict[str, str], engine: BaseOCREngine, cache_path: str,
                     save_every: int = 50, limit_images: Optional[int] = None) -> Dict[str, Any]:
     """
-    OCR các ảnh {tên_ảnh: đường_dẫn} còn thiếu trong cache rồi lưu. Lưu tạm mỗi `save_every` ảnh.
-    Cache đã có của backend/model KHÁC -> báo lỗi (không trộn hai bộ OCR trong một file).
+    OCR the images {image_name: path} that are missing from the cache, then save. Intermediate save every `save_every` images.
+    Existing cache from a DIFFERENT backend/model -> error (two OCR sets are never mixed in one file).
     """
     cache = load_ocr_cache(cache_path)
     if cache["format"] != CACHE_FORMAT:
-        raise ValueError(f"{cache_path} là định dạng cũ -> dùng file mới cho cache v2")
+        raise ValueError(f"{cache_path} uses the old format -> use a new file for the v2 cache")
     if cache["images"]:
         old = cache.get("engine_info") or {}
         for k in ("paddleocr", "det_model", "rec_model", "lang"):
             if old.get(k) != engine.info.get(k):
-                raise ValueError(f"{cache_path} được tạo bằng {k}={old.get(k)}, engine hiện tại {engine.info.get(k)} "
-                                 f"-> dùng file cache khác")
+                raise ValueError(f"{cache_path} was built with {k}={old.get(k)}, current engine has {engine.info.get(k)} "
+                                 f"-> use a different cache file")
     cache["backend"] = engine.backend
     cache["engine_info"] = engine.info
     todo = [(k, p) for k, p in sorted(images.items()) if k not in cache["images"]]
     if limit_images is not None:
         todo = todo[:limit_images]
-    print(f"[OCR] {engine.backend}: {len(images)} ảnh cần có | đã có {len(images) - len(todo) if limit_images is None else 'n/a'} "
-          f"| sẽ OCR {len(todo)}", flush=True)
+    print(f"[OCR] {engine.backend}: {len(images)} images needed | already present {len(images) - len(todo) if limit_images is None else 'n/a'} "
+          f"| will OCR {len(todo)}", flush=True)
     timing = cache.setdefault("timing", {})
     t_run = time.time()
     n_err_run = 0
@@ -433,26 +433,26 @@ def build_ocr_cache(images: Dict[str, str], engine: BaseOCREngine, cache_path: s
         t0 = time.time()
         try:
             cache["images"][key] = engine.read(path)
-        except Exception as e:                       # ghi lỗi để không OCR lại vô hạn; attach_ocr chặn nếu > 1%
+        except Exception as e:                       # record the error to avoid endless OCR retries; attach_ocr blocks if > 1%
             cache["images"][key] = {"lines": [], "error": f"{type(e).__name__}: {e}"[:300]}
-            print(f"[OCR] lỗi {key}: {e}", flush=True)
+            print(f"[OCR] error {key}: {e}", flush=True)
             n_err_run += 1
             if n_err_run == i == min(FAIL_FAST_N, len(todo)):
-                raise RuntimeError(f"{i} ảnh đầu đều lỗi -> lỗi cài đặt OCR, KHÔNG lưu vào cache. Lỗi cuối: {e}")
+                raise RuntimeError(f"the first {i} images all failed -> OCR installation error, NOT saved to the cache. Last error: {e}")
         timing["images"] = timing.get("images", 0) + 1
         timing["sec"] = round(timing.get("sec", 0.0) + time.time() - t0, 2)
         if i % save_every == 0:
             save_ocr_cache(cache, cache_path)
             el = time.time() - t_run
-            print(f"[OCR] {i}/{len(todo)} | {el / i:.2f} s/ảnh | còn ~{el / i * (len(todo) - i) / 60:.0f} phút", flush=True)
+            print(f"[OCR] {i}/{len(todo)} | {el / i:.2f} s/image | ~{el / i * (len(todo) - i) / 60:.0f} min left", flush=True)
     save_ocr_cache(cache, cache_path)
     sec = timing.get("sec", 0.0) / max(timing.get("images", 1), 1)
-    print(f"[OCR] xong. Cache: {cache_path} ({len(cache['images'])} ảnh, trung bình {sec:.2f} s/ảnh)", flush=True)
+    print(f"[OCR] done. Cache: {cache_path} ({len(cache['images'])} images, mean {sec:.2f} s/image)", flush=True)
     return cache
 
 
 def images_of(files: List[str], image_dir: str) -> Dict[str, str]:
-    """Tập ảnh duy nhất được tham chiếu bởi các file dữ liệu."""
+    """Set of unique images referenced by the data files."""
     from src.data.vivqa_dataset import load_vivqa
     out: Dict[str, str] = {}
     for f in files:
@@ -462,11 +462,11 @@ def images_of(files: List[str], image_dir: str) -> Dict[str, str]:
 
 
 # =============================================================================
-# 6) KIỂM THỬ OFFLINE
+# 6) OFFLINE TESTS
 # =============================================================================
 def _selftest() -> None:
     import tempfile
-    # hàm thuần
+    # pure function
     assert poly_to_box([[10, 5], [40, 6], [41, 20], [9, 19.6]]) == [9, 5, 41, 20]
     boxes = [[60, 12, 90, 22], [0, 10, 50, 20], [0, 40, 30, 50], [35, 41, 80, 52]]
     assert sort_reading_order(boxes) == [1, 0, 2, 3], sort_reading_order(boxes)
@@ -477,13 +477,13 @@ def _selftest() -> None:
     assert lines_from_paddle3({"rec_texts": [], "rec_scores": [], "rec_polys": []}) == []
     try:
         lines_from_paddle3({"rec_texts": ["a"], "rec_scores": [], "rec_polys": []})
-        raise AssertionError("không chặn kết quả lệch")
+        raise AssertionError("inconsistent result not blocked")
     except ValueError:
         pass
     e = {"lines": [{"text": "AAAA", "conf": 0.9}, {"text": "BB", "conf": 0.2}, {"text": "CCCC", "conf": None}]}
     assert lines_to_texts(e, None) == (["AAAA", "BB", "CCCC"], False)
     assert lines_to_texts(e, None, min_conf=0.5) == (["AAAA", "CCCC"], False)
-    assert lines_to_texts(e, 9) == (["AAAA", "BB"], True)              # 4 + 3 + 2 = 9 vừa đủ, CCCC bị cắt
+    assert lines_to_texts(e, 9) == (["AAAA", "BB"], True)              # 4 + 3 + 2 = 9 fits exactly, CCCC is truncated
     assert lines_to_texts(e, 2) == (["AA"], True)
     assert lines_to_texts({"lines": []}, 600) == ([], False)
 
@@ -502,15 +502,15 @@ def _selftest() -> None:
         eng = MockOCREngine()
         c = build_ocr_cache(ims, eng, cpath, save_every=2, limit_images=3)
         assert len(c["images"]) == 3 and c["backend"] == "mock" and c["format"] == CACHE_FORMAT
-        c = build_ocr_cache(ims, eng, cpath, save_every=2)               # resume: chỉ OCR ảnh còn thiếu
+        c = build_ocr_cache(ims, eng, cpath, save_every=2)               # resume: OCR only the missing images
         assert len(c["images"]) == 4 and c["timing"]["images"] == 4
         other = MockOCREngine(); other.info = {"engine": "mock", "rec_model": "khác"}
         try:
             build_ocr_cache(ims, other, cpath)
-            raise AssertionError("không chặn trộn engine khác vào cùng cache")
+            raise AssertionError("mixing a different engine into the same cache not blocked")
         except ValueError:
             pass
-        # gắn OCR
+        # attach OCR
         from src.data.vivqa_dataset import load_vivqa
         samples = load_vivqa(data, image_dir=img)
         cfg = {"prompting": {"mode": "ocr"}}
@@ -518,38 +518,38 @@ def _selftest() -> None:
         assert samples[0]["ocr_texts"] == ["MOCK 0.jpg"] and st["pct_samples_with_text"] == 100.0
         assert cfg["prompting"]["ocr"]["backend"] == "mock" and cfg["prompting"]["ocr"]["min_conf"] == 0.5
         sha1 = st["subset_sha256"]
-        # cache lớn thêm ảnh KHÔNG dùng -> dấu vân tay của run không đổi
+        # the cache grows with UNUSED images -> the run fingerprint does not change
         cc = load_ocr_cache(cpath)
         cc["images"]["9.jpg"] = {"lines": [{"text": "x", "conf": 1.0}]}
         save_ocr_cache(cc, cpath)
         st2 = setup_ocr_prompting({"prompting": {"mode": "ocr"}}, load_vivqa(data, image_dir=img), cpath)
         assert st2["subset_sha256"] == sha1
-        # ảnh thiếu trong cache -> lỗi
+        # image missing from the cache -> error
         cc["images"].pop("3.jpg")
         save_ocr_cache(cc, cpath)
         try:
             attach_ocr(load_vivqa(data, image_dir=img), load_ocr_cache(cpath), 600)
-            raise AssertionError("không chặn ảnh thiếu OCR")
+            raise AssertionError("image without OCR not blocked")
         except KeyError:
             pass
-        # ảnh lỗi > 1% -> chặn
+        # failed images > 1% -> blocked
         cc["images"]["3.jpg"] = {"lines": [], "error": "boom"}
         save_ocr_cache(cc, cpath)
         try:
             attach_ocr(load_vivqa(data, image_dir=img), load_ocr_cache(cpath), 600)
-            raise AssertionError("không chặn tỉ lệ lỗi OCR cao")
+            raise AssertionError("high OCR error rate not blocked")
         except ValueError:
             pass
-        # cache định dạng cũ {ảnh: [chuỗi]} vẫn đọc được
+        # old cache format {image: [strings]} is still readable
         legacy = os.path.join(td, "legacy.json")
         json.dump({"0.jpg": ["A", " "]}, open(legacy, "w", encoding="utf-8"))
         assert load_ocr_cache(legacy)["images"]["0.jpg"]["lines"] == [{"text": "A", "conf": None}]
         try:
             setup_ocr_prompting({"prompting": {"mode": "ocr"}}, [], cpath, template="v9")
-            raise AssertionError("không chặn template lạ")
+            raise AssertionError("unknown template not blocked")
         except ValueError:
             pass
-    # W11: engine hỏng (mọi ảnh lỗi) -> dừng sau FAIL_FAST_N ảnh, cache trên đĩa KHÔNG có ảnh lỗi nào
+    # W11: broken engine (every image fails) -> stop after FAIL_FAST_N images; the on-disk cache contains NO failed image
     class _Broken(MockOCREngine):
         def read(self, image_path):
             raise RuntimeError("ConvertPirAttribute2RuntimeAttribute not support")
@@ -562,14 +562,14 @@ def _selftest() -> None:
         cp = os.path.join(td, "ocr", "x.json")
         try:
             build_ocr_cache(ims, _Broken(), cp, save_every=50)
-            raise AssertionError("không dừng khi engine hỏng")
+            raise AssertionError("does not stop when the engine is broken")
         except RuntimeError:
             pass
-        assert not load_ocr_cache(cp)["images"], "ảnh lỗi bị ghi vào cache"
-        build_ocr_cache(dict(list(ims.items())[:3]), MockOCREngine(), cp)      # ít ảnh hơn N, engine tốt -> chạy bình thường
+        assert not load_ocr_cache(cp)["images"], "broken image written into the cache"
+        build_ocr_cache(dict(list(ims.items())[:3]), MockOCREngine(), cp)      # fewer images than N, engine fine -> run normally
         assert len(load_ocr_cache(cp)["images"]) == 3
     print("ocr fail-fast OK", flush=True)
-    # W14 R-EXIF: ảnh có cờ xoay -> ảnh cắt và ảnh dò là CÙNG một ảnh đã xoay; ảnh thường -> giữ đường cũ
+    # W14 R-EXIF: image with a rotation flag -> the crop image and the detection image are the SAME rotated image; normal image -> old path
     from PIL import Image
     with tempfile.TemporaryDirectory() as td:
         p_rot, p_ok = os.path.join(td, "r.jpg"), os.path.join(td, "n.jpg")
@@ -591,15 +591,15 @@ def _selftest() -> None:
 # 7) CLI
 # =============================================================================
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Xây OCR cache (v2) cho ViTextVQA / ViVQA")
+    ap = argparse.ArgumentParser(description="Build the OCR cache (v2) for ViTextVQA / ViVQA")
     ap.add_argument("--dataset", choices=sorted(DATASET_DIRS))
-    ap.add_argument("--files", nargs="+", help="Tên file dữ liệu trong data/<dataset>/ (vd dev_subset300_seed42.json)")
+    ap.add_argument("--files", nargs="+", help="Data file name in data/<dataset>/ (e.g. dev_subset300_seed42.json)")
     ap.add_argument("--backend", default="paddleocr", choices=sorted(ENGINES))
     ap.add_argument("--device", default="gpu", help="gpu | gpu:0 | cpu")
     ap.add_argument("--drive_root", default=DEFAULT_DRIVE_ROOT)
-    ap.add_argument("--image_dir", default=None, help="Thư mục ảnh (mặc định: chép/giải nén về /content như run_baseline)")
-    ap.add_argument("--cache", default=None, help="Ghi đè đường dẫn cache (mặc định data/<dataset>/ocr/<backend>.json)")
-    ap.add_argument("--limit_images", type=int, default=None, help="Chỉ OCR N ảnh còn thiếu (đo tốc độ)")
+    ap.add_argument("--image_dir", default=None, help="Image folder (default: copy/extract to /content as in run_baseline)")
+    ap.add_argument("--cache", default=None, help="Override the cache path (default data/<dataset>/ocr/<backend>.json)")
+    ap.add_argument("--limit_images", type=int, default=None, help="Only OCR N missing images (speed measurement)")
     ap.add_argument("--save_every", type=int, default=50)
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
@@ -607,7 +607,7 @@ def main() -> None:
         _selftest()
         return
     if not a.dataset or not a.files:
-        ap.error("cần --dataset và --files (trừ khi --selftest)")
+        ap.error("--dataset and --files are required (unless --selftest)")
     if a.image_dir is None:
         from src.eval.run_baseline import prepare_images
         a.image_dir = prepare_images(a.dataset, a.drive_root)
@@ -615,7 +615,7 @@ def main() -> None:
     imgs = images_of(files, a.image_dir)
     missing = [p for p in imgs.values() if not os.path.exists(p)]
     if missing:
-        raise FileNotFoundError(f"{len(missing)} ảnh không có trên đĩa, vd {missing[0]}")
+        raise FileNotFoundError(f"{len(missing)} images are not on disk, e.g. {missing[0]}")
     engine = get_ocr_engine(a.backend, device=a.device)
     print(f"[OCR] engine: {json.dumps(engine.info, ensure_ascii=False)}", flush=True)
     build_ocr_cache(imgs, engine, a.cache or default_cache_path(a.drive_root, a.dataset, a.backend),

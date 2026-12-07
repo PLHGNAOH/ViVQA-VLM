@@ -1,87 +1,88 @@
 # =============================================================================
-# CONFIG TRUNG TÂM cho baseline Qwen2.5-VL + QLoRA
+# CENTRAL CONFIG for the Qwen2.5-VL + QLoRA baseline
 # -----------------------------------------------------------------------------
-# Triết lý: MỌI siêu tham số của 1 lần chạy (run) nằm ở đây, không hard-code
-# trong code Python. Mỗi thí nghiệm (ablation) = 1 file config riêng, copy từ
-# file này rồi đổi vài dòng. Điều này thỏa yêu cầu "Reproducibility package"
-# của PDF: config files + experiment log (split, seed, settings per run).
+# Philosophy: EVERY hyper-parameter of a run lives here, nothing is hard-coded
+# in the Python code. Each experiment (ablation) = its own config file, copied
+# from this file with a few lines changed. This satisfies the "Reproducibility
+# package" requirement of the project brief: config files + experiment log
+# (split, seed, settings per run).
 #
-# Cách dùng:  python -m src.adaptation.train_qlora --dataset vivqa --run_name <tên run>
-#             python -m src.eval.run_baseline --dataset vivqa --run_name <tên run>
+# Usage:  python -m src.adaptation.train_qlora --dataset vivqa --run_name <run name>
+#         python -m src.eval.run_baseline --dataset vivqa --run_name <run name>
 # =============================================================================
 
-# --- Định danh run: dùng để đặt tên thư mục log/checkpoint ---
+# --- Run identity: used to name the log/checkpoint folders ---
 run:
-  name: "qwen2_5_vl_3b_lora_vivqa_baseline"   # đổi tên mỗi lần thí nghiệm
-  seed: 42                                     # CỐ ĐỊNH seed cho mọi run (PDF bắt buộc)
-  output_dir: "experiments/runs"               # nơi lưu adapter + log
+  name: "qwen2_5_vl_3b_lora_vivqa_baseline"   # rename for every experiment
+  seed: 42                                     # FIXED seed for every run (required by the brief)
+  output_dir: "experiments/runs"               # where adapters + logs are stored
 
-# --- Backbone VLM cần reproduce (chọn ĐÚNG 1 theo yêu cầu PDF) ---
-# Có thể thay bằng BLIP-2 / Florence-2, nhưng target_modules (mục lora) phải
-# đổi theo kiến trúc tương ứng — xem comment trong src/models/vlm_loader.py.
+# --- VLM backbone to reproduce (choose EXACTLY 1, as the brief requires) ---
+# It can be replaced by BLIP-2 / Florence-2, but target_modules (lora section)
+# must then match that architecture — see the comments in src/models/vlm_loader.py.
 model:
-  backbone: "qwen2_5_vl"                        # định danh nội bộ (loader dựa vào đây)
-  model_id: "Qwen/Qwen2.5-VL-3B-Instruct"       # checkpoint pretrained trên HuggingFace
-  torch_dtype: "bfloat16"                        # Chốt W07 trên L4: fp16 tràn số (23 câu hỏng), bf16 nhanh hơn fp32 1,71×.
-  min_pixels: 200704                             # 256*28*28 — giảm để tiết kiệm VRAM
-  max_pixels: 401408                             # 512 token. Chốt W07: train ViTextVQA ở 1280 token chậm 1,91× -> 1280*28*28 để ablation.
+  backbone: "qwen2_5_vl"                        # internal identifier (the loader relies on it)
+  model_id: "Qwen/Qwen2.5-VL-3B-Instruct"       # pretrained checkpoint on Hugging Face
+  torch_dtype: "bfloat16"                        # Frozen in W07 on L4: fp16 overflows (23 broken answers), bf16 is 1.71× faster than fp32.
+  min_pixels: 200704                             # 256*28*28 — reduced to save VRAM
+  max_pixels: 401408                             # 512 tokens. Frozen in W07: training ViTextVQA at 1280 tokens is 1.91× slower -> 1280*28*28 kept for the ablation.
 
-# --- Lượng tử hóa 4-bit (QLoRA). Đây là chỗ hiện thực "PEFT-only / no full-FT" ---
+# --- 4-bit quantisation (QLoRA). This is where "PEFT-only / no full-FT" is implemented ---
 quantization:
-  enabled: true                                  # true = QLoRA (4-bit); false = LoRA thường (fp16)
+  enabled: true                                  # true = QLoRA (4-bit); false = plain LoRA (fp16)
   load_in_4bit: true
-  bnb_4bit_quant_type: "nf4"                     # NormalFloat4 — chuẩn của QLoRA
-  bnb_4bit_use_double_quant: true                # nén thêm hằng số lượng tử hóa
-  bnb_4bit_compute_dtype: "bfloat16"             # Phải trùng model.torch_dtype (chốt W07, GPU L4).
+  bnb_4bit_quant_type: "nf4"                     # NormalFloat4 — the QLoRA standard
+  bnb_4bit_use_double_quant: true                # also compresses the quantisation constants
+  bnb_4bit_compute_dtype: "bfloat16"             # Must match model.torch_dtype (frozen in W07, L4 GPU).
 
-# --- Cấu hình LoRA adapter (bộ tham số DUY NHẤT được huấn luyện) ---
+# --- LoRA adapter configuration (the ONLY parameters that are trained) ---
 lora:
-  r: 16                                          # rank — càng cao càng nhiều tham số học
-  lora_alpha: 32                                 # hệ số scale (thường = 2*r)
+  r: 16                                          # rank — higher = more trainable parameters
+  lora_alpha: 32                                 # scaling factor (usually = 2*r)
   lora_dropout: 0.05
   bias: "none"
-  # Các lớp attention của phần LLM decoder sẽ được gắn adapter.
-  # LƯU Ý: tên module này ĐÚNG cho họ Qwen2.5-VL. Backbone khác -> tên khác.
+  # The attention layers of the LLM decoder receive the adapter.
+  # NOTE: these module names are CORRECT for the Qwen2.5-VL family. Other backbones -> other names.
   target_modules: ["q_proj", "k_proj", "v_proj", "o_proj"]
 
-# --- Dữ liệu (KHÔNG phải ViVQA-X; đây là ViVQA/ViTextVQA theo yêu cầu PDF) ---
+# --- Data (NOT ViVQA-X; this is ViVQA/ViTextVQA as required by the brief) ---
 data:
   dataset_name: "vivqa"                          # "vivqa" (general) | "vitextvqa" (scene-text)
   train_path: "data/vivqa/train.json"
   val_path: "data/vivqa/val.json"
   test_path: "data/vivqa/test.json"
   image_dir: "data/vivqa/images"
-  ocr_cache: "data/vivqa/ocr_cache.json"         # OCR chạy trước, cache lại (xem Bước 3)
-  max_samples: null                              # null = dùng hết; đặt số nhỏ để smoke-test
-  # --- Cấu hình OCR (dùng cho ViTextVQA / câu hỏi text-in-image) ---
+  ocr_cache: "data/vivqa/ocr_cache.json"         # OCR runs beforehand and is cached (see Step 3)
+  max_samples: null                              # null = use everything; set a small number for a smoke test
+  # --- OCR configuration (used for ViTextVQA / text-in-image questions) ---
   ocr:
     backend: "paddleocr"                         # paddleocr | paddledet_vietocr | mock
-    image_pattern: null                          # mẫu tên ảnh nếu dataset chỉ cho image_id
-    field_map: null                              # ghi đè tên trường nếu khác mặc định
+    image_pattern: null                          # image-name pattern if the dataset only gives image_id
+    field_map: null                              # override field names if they differ from the defaults
 
-# --- Chế độ prompt (điều khiển ablation, KHÔNG đổi model) ---
+# --- Prompt mode (controls the ablation, does NOT change the model) ---
 # zero_shot | prompt_optimized | ocr | rag | ocr_rag
 prompting:
   mode: "zero_shot"
-  max_new_tokens: 32                             # câu trả lời ngắn -> giới hạn nhỏ, chống lan man
+  max_new_tokens: 32                             # short answers -> small limit, prevents rambling
 
-# --- Huấn luyện PEFT ---
+# --- PEFT training ---
 training:
   epochs: 3
-  per_device_batch_size: 2                       # nhỏ vì VLM ngốn VRAM; tăng nếu GPU khỏe
-  gradient_accumulation_steps: 8                 # batch hiệu dụng = 2 * 8 = 16
-  learning_rate: 0.0002                          # 2e-4 — mức khuyến nghị cho LoRA
+  per_device_batch_size: 2                       # small because VLMs are VRAM-hungry; increase on a stronger GPU
+  gradient_accumulation_steps: 8                 # effective batch = 2 * 8 = 16
+  learning_rate: 0.0002                          # 2e-4 — recommended level for LoRA
   warmup_ratio: 0.03
   weight_decay: 0.0
   logging_steps: 10
-  save_strategy: "steps"                         # lưu checkpoint định kỳ để CHẠY TIẾP được khi Colab ngắt
-  save_steps: 200                                # ViTextVQA ~1 giờ / 200 step trên L4 -> mất tối đa ~1 giờ khi đứt
-  save_total_limit: 2                            # chỉ giữ 2 checkpoint gần nhất (đủ để resume, đỡ tốn Drive)
-  # Ngoài ra train_qlora.py lưu riêng adapter cuối MỖI epoch -> adapters/<run>/epoch_<k>/ để chọn epoch trên dev.
-  gradient_checkpointing: true                   # đánh đổi tốc độ lấy VRAM — cần trên Colab
+  save_strategy: "steps"                         # periodic checkpoints so a run can RESUME after a Colab disconnect
+  save_steps: 200                                # ViTextVQA ~1 hour / 200 steps on L4 -> at most ~1 hour lost on a disconnect
+  save_total_limit: 2                            # keep only the 2 latest checkpoints (enough to resume, saves Drive space)
+  # In addition, train_qlora.py saves the adapter at the end of EVERY epoch -> adapters/<run>/epoch_<k>/ to choose the epoch on dev.
+  gradient_checkpointing: true                   # trades speed for VRAM — needed on Colab
 
-# --- Metric đánh giá (PRIMARY theo PDF: EM, VQA-Acc, ANLS) ---
+# --- Evaluation metrics (PRIMARY per the brief: EM, VQA-Acc, ANLS) ---
 eval:
   primary_metrics: ["exact_match", "vqa_accuracy", "anls"]
-  secondary_metrics: ["token_f1"]                # chỉ để đặt cạnh F1 công bố của paper ViTextVQA
-  anls_threshold: 0.5                            # ngưỡng chuẩn của ANLS
+  secondary_metrics: ["token_f1"]                # only to sit next to the F1 published by the ViTextVQA paper
+  anls_threshold: 0.5                            # standard ANLS threshold

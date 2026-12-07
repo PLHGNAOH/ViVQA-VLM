@@ -208,8 +208,7 @@ The team works in weekly cycles. Each working week goes through five steps:
 \end{enumerate}
 
 The working weeks W01--W15 are numbered by content within the proposal's frame, not by the
-calendar. The team ran ahead of schedule: on 2 November 2026 (calendar week 9), the team had
-already reached W15. Calendar weeks are counted from Monday 7 September 2026 as week 1.
+calendar. Calendar weeks are counted from Monday 7 September 2026 as week 1.
 Table~\ref{tab:pm-weeks} maps the two counts.
 
 \begin{table}[htbp]
@@ -249,15 +248,26 @@ thesis grade is 50\% process, for which the team submits 7 reports to the superv
 \small
 \begin{tabular}{p{0.18\textwidth}p{0.22\textwidth}p{0.34\textwidth}p{0.15\textwidth}}
 \toprule
-\textbf{Milestone} & \textbf{Date} & \textbf{Content} & \textbf{Status} \\
+\textbf{Milestone} & \textbf{Date} & \textbf{Content} & \textbf{Outcome} \\
 \midrule
-Review~1 & 24 Sep 2026 (calendar week 3) & Problem, gaps, research questions, plan; feedback from two lecturers other than the supervisors & Done, 10 comments \\
-Review~2 & 29 Oct 2026 (calendar week 8) & Reproduced baseline, method, preliminary results & Done \\
-Department committee & 30 Nov--6 Dec 2026 (calendar week 13) & Three members, 60 minutes per team & Upcoming \\
-University committee & 19--21 Dec 2026 (tentative, per the examination office) & Five members & Upcoming \\
+Review~1 & 24 Sep 2026 (calendar week 3) & Problem, gaps, research questions, plan; feedback from two lecturers other than the supervisors & 10 comments \\
+Review~2 & 29 Oct 2026 (calendar week 8) & Reproduced baseline, method, preliminary results & Comments addressed in this thesis \\
+Department committee & 30 Nov 2026 (calendar week 13) & Full system and results; three members & Approved for the first defence round, with 3 requests \\
+University committee & 19 Dec 2026, Hall B, Campus CNC & Final defence; five members & --- \\
 \bottomrule
 \end{tabular}
 \end{table}
+
+The department committee asked the team to (1) add comparison models, (2) make the answers
+more reliable and (3) check that the system can be deployed in real conditions. The thesis
+answers these requests as follows. (1) Table~\ref{tab:res-compare} gathers every comparison
+model run under the same protocol, and the prototype now lets the user ask the same question
+to the base model (Zero-shot) and to the final model (Section~\ref{sec:met-proto}). (2) Each
+answer comes with a confidence level (High, Medium or Low; EM falls from High to Low, rule
+R-CONF), the OCR lines that support it and a warning when the level is low (Section~\ref{sec:met-proto}).
+(3) The prototype runs offline on a laptop with a 4~GB GPU and gives the same answers as the
+cloud version on 20 photos taken by the team (Section~\ref{sec:sd-deploy}); a larger field test
+is listed as future work (Section~\ref{sec:con-future}).
 
 \subsection{Risk management}
 \label{sec:pm-risk}
@@ -425,26 +435,26 @@ the project.
 \label{sec:pm-deliverables}
 
 Table~\ref{tab:pm-deliverables} lists the deliverables required by the proposal, including the
-reproducibility package. Status as of 27 November 2026.
+reproducibility package, and where each one is stored.
 
 \begin{table}[htbp]
 \caption{Deliverables}
 \label{tab:pm-deliverables}
 \centering
 \small
-\begin{tabular}{p{0.38\textwidth}p{0.36\textwidth}p{0.16\textwidth}}
+\begin{tabular}{p{0.45\textwidth}p{0.47\textwidth}}
 \toprule
-\textbf{Deliverable} & \textbf{Location} & \textbf{Status} \\
+\textbf{Deliverable} & \textbf{Location} \\
 \midrule
-Source code: 49 Python modules (data, training, evaluation, prototype) & \path{src/} on GitHub (PLHGNAOH/ViVQA-VLM) & Done \\
-30 Colab notebooks & \path{notebooks/} & Done \\
-Logs of 142 runs & \path{experiments/} & Done \\
-QLoRA adapters of the official models & Google Drive; hashes in \path{configs/official_models.json} & Done \\
-Reproducibility package: instructions, library versions, inference script & \path{docs/REPRODUCE.md}, \path{requirements-colab.txt}, \path{src/prototype/infer.py} & Done \\
-Web prototype and demo video (10 min 28 s) & \path{src/prototype/}, Google Drive & Done \\
-Weekly reports W01--W15 & \path{docs/W01/} to \path{docs/W15/} & Done \\
-Review~1, Review~2 and defence slides (English, Vietnamese) & \path{docs/W03/}, \path{docs/04_slides/} & Done \\
-Thesis (English and Vietnamese editions) & \path{docs/03_report/overleaf/} (LaTeX source and PDF) & Done \\
+Source code: 50 Python modules (data, training, evaluation, prototype) & \path{src/} on GitHub (PLHGNAOH/ViVQA-VLM) \\
+30 Colab notebooks & \path{notebooks/} \\
+Logs of 142 runs & \path{experiments/} \\
+QLoRA adapters of the official models & Google Drive; hashes in \path{configs/official_models.json} \\
+Reproducibility package: instructions, library versions, inference script & \path{docs/REPRODUCE.md}, \path{requirements-colab.txt}, \path{src/prototype/infer.py} \\
+Web prototype and demo video (10 min 28 s) & \path{src/prototype/}, Google Drive \\
+Weekly reports W01--W15 & \path{docs/W01/} to \path{docs/W15/} \\
+Review~1 and Review~2 slides (English, Vietnamese); defence slides (English) & \path{docs/W03/} (Review~1), \path{docs/W07/} (Review~2), EduNext submission (defence) \\
+Thesis (English and Vietnamese editions) & \path{docs/03_report/overleaf/} (LaTeX source and PDF) \\
 \bottomrule
 \end{tabular}
 \end{table}

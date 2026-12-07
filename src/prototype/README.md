@@ -1,127 +1,139 @@
 # src/prototype — web app
 
-Upload ảnh tiếng Việt · câu hỏi tiếng Việt · câu trả lời · mức tin cậy · chữ OCR làm bằng chứng.
+Upload a photo · ask a Vietnamese question · get the answer · confidence level · OCR text shown as evidence.
 
-Runtime: Colab Pro/Premium (L4) hoặc GPU server trường. Giao diện chạy được trên CPU với backend giả.
+Runtime: Colab Pro/Premium (L4) or a university GPU server. The interface also runs on a CPU with a fake backend.
 
-| File | Nội dung |
+| File | Content |
 |---|---|
-| `core.py` (W13) | Lõi dùng chung cho demo và kiểm chứng: sinh câu trả lời **y hệt eval** (`build_inputs` + `generate_from_inputs`, thêm log-prob), `yesno-detector-v1` + `normalize_yes_no` + quyết định có/không bằng margin token đầu so với τ* = 4,85 (R-YB v3), độ tin cậy (`open_confidence`, `yes_no_confidence`, `conf_level`), lớp `Backend` cho giao diện |
-| `ocr_worker.py` (W13 bước 7) | OCR chạy ở **tiến trình riêng** (tránh xung đột Paddle GPU ↔ torch), cùng engine đã dựng cache; kiểm engine trùng cache |
-| `app.py` (W13 bước 7) | Giao diện Gradio: mức tin cậy Cao / Trung bình / Thấp (ngưỡng đọc từ `experiments/W13_prototype_check_L4_seed42/prototype_check_summary.json`, không hiện con số), OCR + khung + bằng chứng, cảnh báo, disclaimer; không lưu ảnh / câu hỏi |
+| `core.py` (W13) | Core shared by the demo and the verification: generates the answer **exactly as in eval** (`build_inputs` + `generate_from_inputs`, plus log-probs), `yesno-detector-v1` + `normalize_yes_no` + the yes/no decision by the first-token margin compared with τ* = 4.85 (R-YB v3), confidence (`open_confidence`, `yes_no_confidence`, `conf_level`), and the `Backend` class used by the interface |
+| `ocr_worker.py` (W13 step 7) | OCR running in a **separate process** (avoids the Paddle GPU ↔ torch conflict), with the same engine that built the cache; checks that the engine matches the cache |
+| `app.py` (W13 step 7) | Gradio interface: confidence level High / Medium / Low (thresholds read from `experiments/W13_prototype_check_L4_seed42/prototype_check_summary.json`, no number displayed), OCR text + boxes + evidence, warnings, disclaimer; no images / questions are stored. The UI text is in Vietnamese by design (target users are Vietnamese speakers) |
+| `infer.py` (W14 step 5) | Command-line inference for the evaluated system (`--official sh` checks the adapter sha256) |
+| `demo_examples.py` (W14 step 4) | Selects interface / demo-video examples with a fixed rule (no hand-picking) |
+| `bench_latency.py`, `diagnose_pipeline.py` | End-to-end latency benchmark and single-example diagnosis for the local Windows demo |
+| `run_local_windows.ps1` | Launcher for the local Windows demo (called by `demo.cmd` at the repository root) |
 
-Chạy:
+Run:
 ```bash
-python -m src.prototype.app --mock                     # backend giả, CPU: duyệt giao diện
-python -m src.prototype.app --adapter <…/W11_SH_…/epoch_1> --share     # model thật (L4, notebook 24)
+python -m src.prototype.app --mock                     # fake backend, CPU: review the interface
+python -m src.prototype.app --adapter <…/W11_SH_…/epoch_1> --share     # real model (L4, notebook 24)
 ```
 
-Kiểm chứng:
+Verification:
 - Offline: `python -m src.prototype.app --selftest` · `python -m src.prototype.ocr_worker --selftest` · `python -m src.eval.prototype_check --selftest`
-- GPU: notebook 23 (L4: parity với eval W11, độ tin cậy, detector).
+- GPU: notebook 23 (L4: parity with the W11 eval, confidence, detector).
 
-Hướng dẫn chạy đầy đủ (Colab L4, backend giả, giới hạn, sự cố thường gặp): `docs/W13/Prototype_Guide.md` · notebook `notebooks/24_prototype_live_ocr_latency_sh_qwen25vl.ipynb` (đặt `UI_MINUTES = 20` để mở giao diện).
+Full run guide (Colab L4, fake backend, limitations, common issues): `docs/W13/Prototype_Guide.md` (GitHub repository) · notebook `notebooks/24_prototype_live_ocr_latency_sh_qwen25vl.ipynb` (set `UI_MINUTES = 20` to open the interface).
 
-Luật và quyết định: `docs/W13/README.md`.
+Rules and decisions: `docs/W13/README.md` (GitHub repository).
 
-## Chạy trên laptop Windows (RTX 4 GB)
+## Running on a Windows laptop (RTX 4 GB)
 
-Môi trường đo 2026-11-13: RTX 3050 Ti Laptop 4 GB · CPU i5-12500H · venv `D:\envs\vivqa-demo` · `HF_HOME=D:\hf_cache` · adapter `D:\vivqa_models\SH\epoch_1`.
+Environment measured on 2026-11-13: RTX 3050 Ti Laptop 4 GB · CPU i5-12500H · venv `D:\envs\vivqa-demo` · `HF_HOME=D:\hf_cache` · adapter `D:\vivqa_models\SH\epoch_1`.
 
-### Cài 1 lần (tóm tắt)
+### One-time installation (summary)
 
-1. Python 3.11 + venv ngoài repo: `py -3.11 -m venv D:\envs\vivqa-demo`
-2. `setx HF_HOME D:\hf_cache` (và set trong phiên). Cache Hugging Face / pip để trên ổ D:.
-3. Cài `torch==2.11.0` từ `https://download.pytorch.org/whl/cu130`, rồi đúng pin `requirements-colab.txt` (`transformers==5.17.0`, `peft==0.21.2`, `accelerate==1.15.0`, `bitsandbytes==0.50.2`, `gradio==6.31.0`, `qwen-vl-utils==0.0.14`, `Pillow==11.3.0`) + `torchvision` khớp cu130; OCR CPU: `paddlepaddle==3.3.1` (không -gpu), `paddleocr==3.7.0`, `pip install --no-deps vietocr==0.3.13` + `gdown einops`.
-4. Chép adapter SH từ Drive (`adapters/W11_SH_…/epoch_1`) → `D:\vivqa_models\SH\epoch_1`; sha256 `adapter_model.safetensors` phải = `c9791e961aaa58fdcd7d9baafede3bd7bd8c902acc9cc43917306f1e0fecc354`.
-5. Selftest: `python -m src.prototype.app --selftest` · `python -m src.prototype.ocr_worker --selftest`.
+1. Python 3.11 + a venv outside the repository: `py -3.11 -m venv D:\envs\vivqa-demo`
+2. `setx HF_HOME D:\hf_cache` (and set it in the current session). Keep the Hugging Face / pip caches on drive D:.
+3. Install `torch==2.11.0` from `https://download.pytorch.org/whl/cu130`, then exactly the pins of `requirements-colab.txt` (`transformers==5.17.0`, `peft==0.21.2`, `accelerate==1.15.0`, `bitsandbytes==0.50.2`, `gradio==6.31.0`, `qwen-vl-utils==0.0.14`, `Pillow==11.3.0`) + a `torchvision` matching cu130; CPU OCR: `paddlepaddle==3.3.1` (not -gpu), `paddleocr==3.7.0`, `pip install --no-deps vietocr==0.3.13` + `gdown einops`.
+4. Copy the SH adapter from Drive (`adapters/W11_SH_…/epoch_1`) → `D:\vivqa_models\SH\epoch_1`; the sha256 of `adapter_model.safetensors` must be `c9791e961aaa58fdcd7d9baafede3bd7bd8c902acc9cc43917306f1e0fecc354`.
+5. Self-tests: `python -m src.prototype.app --selftest` · `python -m src.prototype.ocr_worker --selftest`.
 
-### Lệnh chạy
+### Commands
 
-Cách nhanh: `.\demo` (offline, song song, tự mở trình duyệt **nền sáng** `http://127.0.0.1:7860/?__theme=light`) · `.\demo safe` (tuần tự, ít tranh RAM) · `.\demo share` (link gradio.live) · hoặc **Tasks** → `ViVQA demo (offline)` / `(safe)` / `(share)`.
+Quick way: `.\demo` (offline, parallel startup, opens the browser automatically in the **light theme** `http://127.0.0.1:7860/?__theme=light`, with the Zero-shot / Final Model selector) · `.\demo safe` (sequential startup, less RAM contention) · `.\demo share` (gradio.live link) · `.\demo nhom` (Final Model only, no selector) · or VS Code **Tasks** → `ViVQA demo (offline)` / `(safe)` / `(share)`.
 
-Khi trình chiếu / máy chiếu: mở fullscreen **F11**, phóng to trang **Ctrl + '+'** (Ctrl + '-' thu nhỏ). Muốn nền tối: chạy PS1 với `-Dark` (không gắn `?__theme=light`).
+## Model selector (v2.5)
+
+Right below the question box there are exactly two options: **Zero-shot** (the base model, not improved) and **Final Model** (the team's final model). Presentation flow: upload an image, type a question, choose Zero-shot, press Trả lời and read the answer; then switch to Final Model and press Trả lời again on the same image and question. Only the answer of the selected model is shown each time. Changing the option does not re-run the model and does not clear the answer on screen.
+
+Zero-shot uses the same weights with the adapter switched off (`disable_adapter`); it runs no OCR and does not take the yes/no τ path. Final Model follows the SH path exactly (OCR, τ, confidence level). `.\demo nhom` (flag `--no_model_selector`) runs only the Final Model, without the selector.
+
+Roll back the code: `git checkout demo-pre-compare-20261128 -- src/prototype`.
+
+When presenting on a projector: go fullscreen with **F11** and zoom the page with **Ctrl + '+'** (Ctrl + '-' to zoom out). For the dark theme run the PS1 with `-Dark` (no `?__theme=light`).
 
 ```powershell
-# Từ gốc repo (khuyến nghị):
+# From the repository root (recommended):
 .\demo
 .\demo safe
 .\demo share
 
-# Tương đương đầy đủ:
+# Full equivalents:
 powershell -ExecutionPolicy Bypass -File src\prototype\run_local_windows.ps1 -Share
 powershell -ExecutionPolicy Bypass -File src\prototype\run_local_windows.ps1 -Offline
-# (tuỳ chọn) số luồng OCR CPU — mặc định 12; chuỗi OCR giống hệt 1 luồng:
+# (optional) number of CPU OCR threads — default 12; the OCR strings are identical to 1 thread:
 powershell -ExecutionPolicy Bypass -File src\prototype\run_local_windows.ps1 -Offline -OcrThreads 12
-# không tự mở trình duyệt:
+# do not open the browser automatically:
 powershell -ExecutionPolicy Bypass -File src\prototype\run_local_windows.ps1 -Offline -NoBrowser
-# nền tối (không thêm ?__theme=light):
+# dark theme (no ?__theme=light):
 powershell -ExecutionPolicy Bypass -File src\prototype\run_local_windows.ps1 -Offline -Dark
-# khởi động tuần tự (= .\demo safe):
+# sequential startup (= .\demo safe):
 powershell -ExecutionPolicy Bypass -File src\prototype\run_local_windows.ps1 -Offline -SequentialStart
-# bảng Ví dụ tắt mặc định; bật lại:
+# the Examples table is off by default; turn it back on:
 powershell -ExecutionPolicy Bypass -File src\prototype\run_local_windows.ps1 -Offline -Examples
 ```
 
-Bảng **Ví dụ** tắt mặc định (`.\demo` không truyền `--examples_json`); bật lại: `run_local_windows.ps1 -Offline -Examples`. Ảnh demo bảo vệ nằm ở `demo_images/` trong repo (gitignored — không đẩy lên git).
+The **Examples** table is off by default (`.\demo` does not pass `--examples_json`); turn it on with `run_local_windows.ps1 -Offline -Examples`. The defense demo photos live in `demo_images/` in the local repository (git-ignored — never pushed).
 
-**Khởi động (2026-11-16, RTX 3050 Ti 4 GB / 16 GB RAM, `OMP_NUM_THREADS=12`):** mặc định **OCR worker song song với nạp Qwen** — tới HTTP 200 ≈ **27 s**; `.\demo safe` (tuần tự) ≈ **47 s**, chậm hơn ~20 s nhưng ít tranh RAM khi máy đã mở VS Code + trình duyệt. Dùng **safe** nếu Task Manager gần đầy RAM / máy 16 GB hay swap lúc khởi động. Log: `sec_start_ocr_ready`, `sec_model_load`, `proc_rss_peak_gb` (RSS tiến trình+OCR, không gồm shared/GPU), `sys_ram_used_peak_gb` / `sys_ram_total_gb` (psutil `virtual_memory`, lấy mẫu 0,5 s tới khi server sẵn sàng). Máy phải bật suốt lúc demo. Không đổi prompt / tham số sinh / min-max pixels / model OCR.
+**Startup (2026-11-16, RTX 3050 Ti 4 GB / 16 GB RAM, `OMP_NUM_THREADS=12`):** by default the **OCR worker starts in parallel with loading Qwen** — HTTP 200 after ≈ **27 s**; `.\demo safe` (sequential) ≈ **47 s**, about 20 s slower but with less RAM contention when VS Code + a browser are already open. Use **safe** if Task Manager shows RAM nearly full / a 16 GB machine swaps during startup. Logged: `sec_start_ocr_ready`, `sec_model_load`, `proc_rss_peak_gb` (RSS of the process + OCR, excluding shared/GPU memory), `sys_ram_used_peak_gb` / `sys_ram_total_gb` (psutil `virtual_memory`, sampled every 0.5 s until the server is ready). The machine must stay on during the demo. The prompt / generation parameters / min-max pixels / OCR model are unchanged.
 
-### Latency (2026-11-15 **v2**, RTX 3050 Ti 4 GB, OCR CPU T\*=12)
+### Latency (2026-11-15 **v2**, RTX 3050 Ti 4 GB, CPU OCR T\*=12)
 
-Đo bằng `python -m src.prototype.bench_latency` (đặt `OMP_NUM_THREADS=MKL_NUM_THREADS=12` **trước** import Paddle, giống `run_local_windows.ps1`) trên `examples_local.json` (5 câu × 3 lần, median). File: `docs/04_eval/latency/latency_*_2026-11-15_v2.csv` (giữ bản v1 cũ để đối chiếu).
+Measured with `python -m src.prototype.bench_latency` (setting `OMP_NUM_THREADS=MKL_NUM_THREADS=12` **before** importing Paddle, as `run_local_windows.ps1` does) on `examples_local.json` (5 questions × 3 runs, median). Files: `docs/04_eval/latency/latency_*_2026-11-15_v2.csv` (the old v1 files are kept for comparison).
 
-Bản v1 (`t_ocr_det` median 13,8 s) đo khi Paddle có thể đã import với 1 luồng / lạnh — **không** đại diện demo. v2 khớp B5 T\*=12 (~4–8 s E2E khi chạy OCR mỗi lần).
+Version v1 (`t_ocr_det` median 13.8 s) was measured when Paddle may have been imported with 1 thread / cold — **not** representative of the demo. v2 matches B5 T\*=12 (~4–8 s end-to-end when OCR runs on every question).
 
-| Giai đoạn (median-of-medians, s) | Baseline v2 (OCR mỗi lần) | (a) Câu đầu, bấm ngay | (b) OCR nền đã xong | (c) Câu 2 cùng ảnh |
+| Stage (median of medians, s) | Baseline v2 (OCR every time) | (a) First question, asked immediately | (b) Background OCR already done | (c) Second question on the same image |
 |---|---:|---:|---:|---:|
-| OCR det | 4,86 | 4,89 | 0 | 0 |
-| OCR rec | 0,06 | 0,06 | 0 | 0 |
-| OCR tổng | 5,28 | 5,32 | 0 | 0 |
-| Mô hình | 1,15 | 1,18 | 0,91 | 0,94 |
-| **Tổng end-to-end** | **7,38** | **7,39** | **0,93** | **0,95** |
+| OCR det | 4.86 | 4.89 | 0 | 0 |
+| OCR rec | 0.06 | 0.06 | 0 | 0 |
+| OCR total | 5.28 | 5.32 | 0 | 0 |
+| Model | 1.15 | 1.18 | 0.91 | 0.94 |
+| **End-to-end total** | **7.38** | **7.39** | **0.93** | **0.95** |
 
-`t_ocr_det` theo kích thước ảnh (baseline v2): 640×426 → 2,8 s · 800×600 → 4,9 s · 1536×2048 → 6,5–7,0 s. Ảnh lớn → det chậm hơn (không đổi `limit_side_len`).
+`t_ocr_det` by image size (baseline v2): 640×426 → 2.8 s · 800×600 → 4.9 s · 1536×2048 → 6.5–7.0 s. Larger images → slower detection (`limit_side_len` unchanged).
 
-**A1 — Prefetch OCR khi tải ảnh** · **A2 — Cache sha1 (≤32)** · **A3 — timing trong Chi tiết kỹ thuật.**
+**A1 — OCR prefetch when an image is uploaded** · **A2 — sha1 cache (≤32 images)** · **A3 — timings in the Technical details panel.**
 
-Parity vs code trước `bbe51d9` (7879d73): **5/5** trên `examples_local.json`. vs `reference_outputs.json`: **5/5**.
+Parity vs the code before `bbe51d9` (7879d73): **5/5** on `examples_local.json`. vs `reference_outputs.json`: **5/5**.
 
-**B1 / B2:** không đổi (B2 đã `predict_batch`; B1 không bật trên 4 GB).
+**B1 / B2:** unchanged (B2 already uses `predict_batch`; B1 is not enabled on 4 GB).
 
-### Vì sao OCR chạy CPU
+### Why OCR runs on the CPU
 
-VRAM 4 GB chỉ đủ cho Qwen2.5-VL-3B 4-bit + adapter (~2,3–2,4 GB peak). OCR (PaddleOCR + VietOCR) chạy tiến trình riêng trên CPU (`--ocr_device cpu`) để tránh OOM và tránh xung đột Paddle GPU ↔ torch (cùng lý do `ocr_worker` trên Colab).
+4 GB of VRAM is only enough for Qwen2.5-VL-3B 4-bit + the adapter (~2.3–2.4 GB peak). OCR (PaddleOCR + VietOCR) runs in a separate process on the CPU (`--ocr_device cpu`) to avoid OOM and the Paddle GPU ↔ torch conflict (the same reason `ocr_worker` is used on Colab).
 
-Paddle **tự gán `OMP_NUM_THREADS=1`** khi import nếu biến chưa có → OCR chậm. Script `run_local_windows.ps1` đặt `OMP_NUM_THREADS` / `MKL_NUM_THREADS` trước khi chạy (mặc định **12**). Không bật mkldnn (vẫn `enable_mkldnn=False` như eval CPU).
+Paddle **sets `OMP_NUM_THREADS=1` on import** if the variable is unset → slow OCR. `run_local_windows.ps1` sets `OMP_NUM_THREADS` / `MKL_NUM_THREADS` before launching (default **12**). mkldnn stays off (`enable_mkldnn=False`, as in the CPU eval).
 
-### Quét số luồng OCR CPU (30 ảnh B5b, giống hệt T=1)
+### CPU OCR thread sweep (30 B5b images, identical to T=1)
 
-| T (OMP/MKL) | p50 (s/ảnh) | p95 (s/ảnh) | Khớp cache | Giống hệt T=1 |
+| T (OMP/MKL) | p50 (s/image) | p95 (s/image) | Matches cache | Identical to T=1 |
 |---|---|---|---|---|
-| 1 | 21,7 | 38,3 | 29/30 | 30/30 |
-| 4 | 18,3 | 27,7 | 29/30 | 30/30 |
-| 8 | 7,4 | 21,5 | 29/30 | 30/30 |
-| **12 (T\*)** | **7,3** | **10,5** | 29/30 | **30/30** |
+| 1 | 21.7 | 38.3 | 29/30 | 30/30 |
+| 4 | 18.3 | 27.7 | 29/30 | 30/30 |
+| 8 | 7.4 | 21.5 | 29/30 | 30/30 |
+| **12 (T\*)** | **7.3** | **10.5** | 29/30 | **30/30** |
 
-### Số đo B5 với T\*=12 (3 câu demo, 2026-11-13)
+### B5 measurements with T\*=12 (3 demo questions, 2026-11-13)
 
-Tải Qwen lần đầu: **1346,6 s** (riêng, lần cài). Khởi động tuần tự (OCR+model+adapter, trước song song): **47,9 s** tới sẵn sàng UI; sau song song: median `sec_start_total` ≈ **20 s**. Peak VRAM ~**2,40 GB**; RAM ~11–12 GB (Task Manager). Câu trả lời **trùng** bản đo 1 luồng.
+First Qwen download: **1346.6 s** (one-off, at installation). Sequential startup (OCR + model + adapter, before parallel startup): **47.9 s** until the UI is ready; with parallel startup: median `sec_start_total` ≈ **20 s**. Peak VRAM ~**2.40 GB**; RAM ~11–12 GB (Task Manager). The answers are **identical** to the single-thread measurement.
 
-| Câu (slot) | Lần 1 tổng / OCR / Qwen (s) | Lần 2 (nóng) | OCR chiếm (lần 1) | Trả lời | Mức |
+| Question (slot) | Run 1 total / OCR / Qwen (s) | Run 2 (warm) | OCR share (run 1) | Answer (Vietnamese model output) | Level |
 |---|---|---|---|---|---|
-| ViTextVQA chữ (198.jpg) | 9,2 / 5,5 / 3,6 | 7,5 / 5,4 / 2,1 | ~60% | trẻ em phải đội mũ bảo hiểm khi đi xe máy | Cao |
-| ViVQA đếm | 3,9 / 2,9 / 1,0 | 4,0 / 3,0 / 1,0 | ~75% | hai | Cao |
-| Có/không (ảnh thật) | 8,3 / 7,1 / 1,2 | 8,1 / 7,1 / 1,1 | ~86% | không | Trung bình |
+| ViTextVQA text (198.jpg) | 9.2 / 5.5 / 3.6 | 7.5 / 5.4 / 2.1 | ~60% | trẻ em phải đội mũ bảo hiểm khi đi xe máy ("children must wear a helmet on a motorbike") | High (Cao) |
+| ViVQA counting | 3.9 / 2.9 / 1.0 | 4.0 / 3.0 / 1.0 | ~75% | hai ("two") | High (Cao) |
+| Yes/no (real photo) | 8.3 / 7.1 / 1.2 | 8.1 / 7.1 / 1.1 | ~86% | không ("no") | Medium (Trung bình) |
 
-Trước (OMP=1): tổng ~9–25 s/câu; OCR chiếm ~80–94% thời gian mỗi câu. Sau (T\*=12): tổng ~4–9 s/câu; OCR vẫn chiếm phần lớn nhưng tuyệt đối giảm ~3×.
+Before (OMP=1): ~9–25 s per question in total; OCR took ~80–94% of each question's time. After (T\*=12): ~4–9 s per question; OCR still dominates but its absolute time dropped ~3×.
 
-### OCR CPU so với cache (B5b)
+### CPU OCR vs the cache (B5b)
 
-30 ảnh ViTextVQA đầu có trong `paddledet_vietocr.json` (eval): **29/30** khớp hoàn toàn chuỗi prompt (`" | "`, cắt 600 ký tự). Với T=1: p50 **21,7 s**/ảnh. Lệch 1 ảnh (`11081.jpg`) — khác GPU so với cache T4/L4, cùng hiện tượng đã ghi ở W14 R-OCR. T\*=12 giữ nguyên 29/30 khớp cache và 30/30 giống chuỗi T=1.
+First 30 ViTextVQA images present in `paddledet_vietocr.json` (eval): **29/30** match the prompt string exactly (`" | "`, cut at 600 characters). With T=1: p50 **21.7 s**/image. One image differs (`11081.jpg`) — different hardware from the T4/L4 cache, the same phenomenon recorded in W14 R-OCR. T\*=12 keeps 29/30 cache matches and 30/30 identical strings vs T=1.
 
-### Cách chia sẻ
+### Sharing
 
-- `-Share` → link công khai `*.gradio.live` (Gradio).
-- Cùng Wi-Fi: `http://<IP-LAN>:7860` (script bind `0.0.0.0`).
-- Bảo vệ: `-Offline` + `http://127.0.0.1:7860`.
+- `-Share` → public `*.gradio.live` link (Gradio).
+- Same Wi-Fi: `http://<LAN-IP>:7860` (the script binds `0.0.0.0`).
+- Defense: `-Offline` + `http://127.0.0.1:7860`.

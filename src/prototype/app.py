@@ -1,21 +1,23 @@
 """
-app.py — Giao diện web (Gradio) của prototype ViVQA-VLM (W13 bước 7).
+app.py — Web interface (Gradio) of the ViVQA-VLM prototype (W13 step 7).
 
-Người dùng tải ảnh + gõ câu hỏi tiếng Việt -> câu trả lời, MỨC tin cậy, chữ OCR làm bằng chứng, cảnh báo.
+The user uploads an image + types a Vietnamese question -> answer, confidence LEVEL, OCR text as evidence, warnings.
 
-Nguyên tắc (từ kết quả đã kiểm ở W13, docs/W13/README.md):
-  - Trả lời bằng ĐÚNG đường đã kiểm parity (src.prototype.core.Backend, R-PAR 100%): cùng prompt, OCR, adapter SH,
-    cách sinh. Ảnh dataset đi vào NGUYÊN FILE (không mã hoá lại); chỉ ảnh có cờ xoay EXIF hoặc quá lớn mới được
-    xoay/thu nhỏ và lưu PNG (không mất thêm chất lượng).
-  - Độ tin cậy: ECE > 0,05 (R-CONF) -> CHỈ hiện mức Cao / Trung bình / Thấp, KHÔNG hiện con số, không ghi "% đúng".
-    Ngưỡng mức đọc từ prototype_check_summary.json (chọn trên nửa A tập test), không gõ tay.
-  - OCR chạy ở tiến trình riêng (src.prototype.ocr_worker) với ĐÚNG engine đã dựng cache; khác engine -> không chạy.
-  - Không lưu ảnh / câu hỏi / câu trả lời. Log (tuỳ chọn) chỉ ghi số đo: thời gian, mức, số dòng OCR, kích thước ảnh.
+Principles (from the results verified in W13, docs/W13/README.md):
+  - Answers use EXACTLY the parity-checked path (src.prototype.core.Backend, R-PAR 100%): same prompt, OCR, SH adapter,
+    decoding. Dataset images go in as the ORIGINAL FILE (no re-encoding); only images with an EXIF rotation flag or too large are
+    rotated/downscaled and saved as PNG (no further quality loss).
+  - Confidence: ECE > 0.05 (R-CONF) -> ONLY the High / Medium / Low level is shown, NO number, no "% correct".
+    Level thresholds are read from prototype_check_summary.json (chosen on half A of the test set), not typed by hand.
+  - OCR runs in a separate process (src.prototype.ocr_worker) with EXACTLY the engine that built the cache; different engine -> does not run.
+  - Images / questions / answers are not stored. The (optional) log records only measurements: time, level, number of OCR lines, image size.
+  - Selector (v2.5): Zero-shot or Final Model. Each click on "Trả lời" shows only the answer of the selected model.
+    The Final Model (SH) path is unchanged. --no_model_selector hides the selector and runs only the Final Model.
 
-Chạy:
-  Backend giả, CPU (xem/duyệt giao diện, 0 GPU):   python -m src.prototype.app --mock
-  Model thật (L4, notebook 24):                      python -m src.prototype.app --adapter <SH/epoch_1> --share
-  Kiểm thử offline:                                  python -m src.prototype.app --selftest
+Run:
+  Fake backend, CPU (view/browse the interface, 0 GPU):  python -m src.prototype.app --mock
+  Real model (L4, notebook 24):                          python -m src.prototype.app --adapter <SH/epoch_1> --share
+  Offline tests:                                         python -m src.prototype.app --selftest
 """
 from __future__ import annotations
 
@@ -30,17 +32,17 @@ import time
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-APP_VERSION = "prototype-app-v2.2"   # v2.2: OCR prefetch/cache + latency chi tiết (output-identical)
+APP_VERSION = "prototype-app-v2.6"   # v2.6: v2.5 selector + no OCR-cut notice, no "Chi tiết kỹ thuật"/"Về mức tin cậy" panels
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SUMMARY_REL = "experiments/W13_prototype_check_L4_seed42/prototype_check_summary.json"
 OCR_SELECTION_REL = "experiments/W08_ocr_select_dev300_L4_seed42/ocr_selection.json"
-ECE_SHOW_NUMBER = 0.05          # luật R-CONF: chỉ hiện con số khi ECE ≤ 0,05
-MAX_SIDE = 6000                 # W14: ảnh dài hơn -> thu nhỏ. Mọi ảnh ViVQA / ViTextVQA (lớn nhất 5.770 px) đi nguyên file
-MAX_SIDE_W13 = 2048             # ngưỡng W13 (sai: 1.418 ảnh ViTextVQA lớn hơn) — giữ để tái lập run W13
-DISPLAY_MAX_SIDE = 1280         # W14 v2.1: ảnh bằng chứng OCR chỉ để XEM -> thu nhỏ + JPEG, gửi nhanh qua link share
-                                # (video W14: ảnh 4000×3000 PNG ~20 MB về chậm vài giây, giao diện hiện ảnh của câu TRƯỚC)
+ECE_SHOW_NUMBER = 0.05          # rule R-CONF: show the number only when ECE ≤ 0.05
+MAX_SIDE = 6000                 # W14: longer images -> downscale. All ViVQA / ViTextVQA images (largest 5,770 px) pass as the original file
+MAX_SIDE_W13 = 2048             # W13 threshold (wrong: 1,418 ViTextVQA images are larger) — kept to reproduce the W13 runs
+DISPLAY_MAX_SIDE = 1280         # W14 v2.1: the OCR evidence image is for VIEWING only -> downscale + JPEG, sent quickly over the share link
+                                # (W14 video: a 4000×3000 PNG image of ~20 MB arrives a few seconds late, the interface showed the image of the PREVIOUS question)
 MAX_QUESTION_CHARS = 300
 LEVELS = ("Cao", "Trung bình", "Thấp")
 LEVEL_COLORS = {"Cao": ("#0f5132", "#d1e7dd"), "Trung bình": ("#664d03", "#fff3cd"), "Thấp": ("#842029", "#f8d7da")}
@@ -61,8 +63,8 @@ CONF_EXPLAIN = (
     "\"có\" khi vật không có trong ảnh."
 )
 EMPTY_ANSWER = "<div class='vv-card vv-empty'>Tải ảnh lên, gõ câu hỏi rồi bấm <b>Trả lời</b>.</div>"
-# Theme-aware: theo biến Gradio + cặp light/dark tường minh.
-# Tránh @media (prefers-color-scheme) — xung đột với ?__theme=light khi OS đang dark.
+# Theme-aware: follows Gradio variables + explicit light/dark pairs.
+# Avoid @media (prefers-color-scheme) — it conflicts with ?__theme=light when the OS is in dark mode.
 CSS = """
 .vv-card{
   border:1px solid var(--border-color-primary,#d0d7de);
@@ -86,7 +88,7 @@ CSS = """
 .vv-ocr td{border-bottom:1px solid var(--border-color-primary,#eaeef2);padding:4px 6px;vertical-align:top}
 .vv-ocr tr.ev td{background:#d1e7dd;color:#0f5132}
 .vv-ocr tr.cut td{color:var(--body-text-color-subdued,#8c959f)}
-/* Gradio dark theme class (không dùng prefers-color-scheme) */
+/* Gradio dark theme class (no prefers-color-scheme) */
 .dark .vv-card{
   background:var(--block-background-fill,#161b22);
   color:var(--body-text-color,#e6edf3);
@@ -103,16 +105,16 @@ CSS = """
 
 
 # =============================================================================
-# 1) THIẾT LẬP ĐỌC TỪ KẾT QUẢ ĐÃ KIỂM (không gõ tay ngưỡng)
+# 1) SETTINGS READ FROM VERIFIED RESULTS (no hand-typed thresholds)
 # =============================================================================
 def load_ui_settings(summary_path: Optional[str] = None) -> Dict[str, Any]:
-    """Ngưỡng mức tin cậy + quyền hiện con số, đọc từ prototype_check_summary.json (notebook 23)."""
+    """Confidence-level thresholds + permission to show a number, read from prototype_check_summary.json (notebook 23)."""
     from src.prototype.core import TAU_STAR_SH
     p = summary_path or os.path.join(REPO_ROOT, SUMMARY_REL)
     with open(p, encoding="utf-8") as f:
         s = json.load(f)
     if s.get("errors"):
-        raise ValueError(f"summary có lỗi: {s['errors']}")
+        raise ValueError(f"summary has errors: {s['errors']}")
     if abs(float(s["rules"]["tau_star_sh"]) - TAU_STAR_SH) > 1e-9:
         raise ValueError(f"τ* trong summary ({s['rules']['tau_star_sh']}) ≠ core ({TAU_STAR_SH})")
     ece_open = float(s["confidence"]["ece_B_pooled"])
@@ -130,11 +132,11 @@ def load_ui_settings(summary_path: Optional[str] = None) -> Dict[str, Any]:
 
 
 def require_verified(settings: Dict[str, Any]) -> None:
-    """Model thật chỉ chạy khi cả 3 luật W13 bước 4–6 ĐẠT (parity, mức tin cậy, detector có/không)."""
+    """The real model runs only when all 3 W13 step 4–6 rules PASS (parity, confidence level, yes/no detector)."""
     bad = {k: v for k, v in settings["verdicts"].items() if v != "ĐẠT"}
     need = {"R-PAR", "R-CONF", "R-YB-det"} - set(settings["verdicts"])
     if bad or need:
-        raise SystemExit(f"❌ Không chạy model thật: luật chưa ĐẠT {bad or ''} {sorted(need) or ''}")
+        raise SystemExit(f"❌ Real model not started: rules not PASSED {bad or ''} {sorted(need) or ''}")
 
 
 def load_ocr_selection(path: Optional[str] = None) -> Dict[str, Any]:
@@ -143,12 +145,12 @@ def load_ocr_selection(path: Optional[str] = None) -> Dict[str, Any]:
 
 
 # =============================================================================
-# 2) ẢNH ĐẦU VÀO
+# 2) INPUT IMAGE
 # =============================================================================
 def prepare_image(path: str, out_dir: str, max_side: int = MAX_SIDE) -> Tuple[str, Dict[str, Any]]:
     """
-    Ảnh bình thường (không cờ xoay EXIF, ≤ max_side, JPEG/PNG/WEBP) -> dùng NGUYÊN file (giống lúc eval).
-    Ảnh điện thoại có cờ xoay / quá lớn -> xoay đúng chiều, thu nhỏ, lưu PNG tạm. Trả (đường dẫn, thông tin).
+    Normal image (no EXIF rotation flag, ≤ max_side, JPEG/PNG/WEBP) -> use the ORIGINAL file (as at eval time).
+    Phone photo with a rotation flag / too large -> rotate upright, downscale, save a temporary PNG. Returns (path, info).
     """
     from PIL import Image, ImageOps, UnidentifiedImageError
     try:
@@ -172,10 +174,10 @@ def prepare_image(path: str, out_dir: str, max_side: int = MAX_SIDE) -> Tuple[st
 
 
 # =============================================================================
-# 3) HIỂN THỊ KẾT QUẢ (hàm thuần, kiểm offline được)
+# 3) DISPLAY RESULTS (pure function, testable offline)
 # =============================================================================
 def evidence_lines(answer: str, lines: List[Dict[str, Any]]) -> List[int]:
-    """Chỉ số các dòng OCR chứa câu trả lời (hoặc nằm trong câu trả lời), sau chuẩn hoá chữ thường/dấu câu."""
+    """Indices of the OCR lines that contain the answer (or are contained in it), after lowercase/punctuation normalisation."""
     from src.prototype.core import _norm
     a = _norm(answer)
     if len(a) < 2:
@@ -189,16 +191,16 @@ def evidence_lines(answer: str, lines: List[Dict[str, Any]]) -> List[int]:
 
 
 def draw_ocr_boxes(image_path: str, lines: List[Dict[str, Any]], highlight: List[int]):
-    """Ảnh có khung + số thứ tự đọc cho từng dòng OCR (xanh = dòng khớp câu trả lời).
-    Vẽ trên ảnh gốc (toạ độ hộp OCR), rồi thu cạnh dài về DISPLAY_MAX_SIDE: chỉ ảnh HIỂN THỊ nhỏ đi,
-    model và OCR vẫn dùng ảnh nguyên độ phân giải."""
+    """Image with a box + reading-order number for each OCR line (green = line matching the answer).
+    Drawn on the original image (OCR box coordinates), then the long side is shrunk to DISPLAY_MAX_SIDE: only the DISPLAYED image gets smaller,
+    the model and OCR still use the full-resolution image."""
     from PIL import Image, ImageDraw, ImageFont
     im = Image.open(image_path).convert("RGB")
     d = ImageDraw.Draw(im)
     lw = max(2, round(max(im.size) / 300))
     try:
         font = ImageFont.load_default(size=max(14, round(max(im.size) / 22)))
-    except Exception:                                     # Pillow cũ / không có FreeType
+    except Exception:                                     # Old Pillow / no FreeType
         font = ImageFont.load_default()
     for i, ln in enumerate(lines):
         x0, y0, x1, y1 = [int(v) for v in ln["box"]]
@@ -214,7 +216,7 @@ def draw_ocr_boxes(image_path: str, lines: List[Dict[str, Any]], highlight: List
 
 
 def display_copy(im):
-    """Bản để HIỂN THỊ: cạnh dài ≤ DISPLAY_MAX_SIDE (giữ tỉ lệ)."""
+    """DISPLAY copy: long side ≤ DISPLAY_MAX_SIDE (aspect ratio kept)."""
     from PIL import Image
     if max(im.size) > DISPLAY_MAX_SIDE:
         im = im.copy()
@@ -229,7 +231,7 @@ def _badge(level: str) -> str:
 
 def render_result(r: Dict[str, Any], img_info: Dict[str, Any], settings: Dict[str, Any],
                   ocr_cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """Kết quả Backend.ask -> các phần hiển thị. KHÔNG có con số độ tin cậy khi luật không cho phép."""
+    """Backend.ask result -> display parts. NO confidence number when the rules do not allow it."""
     from src.data.ocr import lines_to_texts
     lines = r.get("ocr_lines") or []
     _, truncated = lines_to_texts({"lines": lines}, ocr_cfg["max_chars"], ocr_cfg["min_conf"])
@@ -252,9 +254,6 @@ def render_result(r: Dict[str, Any], img_info: Dict[str, Any], settings: Dict[st
                      "số điện thoại…), câu trả lời có thể không đáng tin.")
     elif ev:
         warns.append(f"✅ Câu trả lời khớp với chữ đọc được trong ảnh (dòng {', '.join(str(i + 1) for i in ev)}).")
-    if truncated:
-        warns.append(f"ℹ️ Ảnh có nhiều chữ: chỉ {n_used}/{len(lines)} dòng đầu (≤ {ocr_cfg['max_chars']} ký tự theo "
-                     "thứ tự đọc) được đưa cho model.")
     if r["mode"] == "yesno":
         warns.append("ℹ️ Câu hỏi có/không: hệ thống thêm chỉ dẫn `Trả lời \"có\" hoặc \"không\".` và dùng ngưỡng "
                      "đã hiệu chỉnh để giảm xu hướng trả lời \"có\" khi vật không có trong ảnh.")
@@ -311,7 +310,7 @@ def render_result(r: Dict[str, Any], img_info: Dict[str, Any], settings: Dict[st
 
 
 # =============================================================================
-# 4b) OCR prefetch / cache (A1–A2) — key = sha1(bytes ảnh đã chuẩn hoá)
+# 4b) OCR prefetch / cache (A1–A2) — key = sha1(bytes of the normalised image)
 # =============================================================================
 def sha1_file(path: str) -> str:
     h = hashlib.sha1()
@@ -322,7 +321,7 @@ def sha1_file(path: str) -> str:
 
 
 class OCRResultCache:
-    """Cache OCR theo sha1; tối đa max_items; thread-safe. start() chạy nền; get() chờ đúng future."""
+    """OCR cache keyed by sha1; at most max_items; thread-safe. start() runs in the background; get() waits on the matching future."""
 
     def __init__(self, ocr_read, max_items: int = 32):
         self.ocr_read = ocr_read
@@ -394,20 +393,42 @@ class OCRResultCache:
 
 
 # =============================================================================
-# 4) BACKEND GIẢ (CPU, duyệt giao diện) — cùng định dạng kết quả với core.Backend.ask
+# 4) FAKE BACKEND (CPU, for browsing the interface) — same result format as core.Backend.ask
 # =============================================================================
 class MockBackend:
-    """KHÔNG phải model: câu trả lời cố định theo câu hỏi, chỉ để dựng/duyệt giao diện. Prompt dựng bằng code thật."""
+    """NOT a model: fixed answers keyed by question, only for building/reviewing the interface. The prompt is built with the real code."""
     is_mock = True
 
     def __init__(self, settings: Dict[str, Any], ocr_cfg: Dict[str, Any]):
         self.settings, self.ocr_cfg = settings, ocr_cfg
+        self.n_ask = 0
+        self.n_ask_base = 0
 
-    def ask(self, image_path: str, question: str) -> Dict[str, Any]:
+    def ask_base(self, image_path: str, question: str, key: str = "b1") -> Dict[str, Any]:
+        """Zero-shot sample answer. Does not call ask."""
+        from src.prompting.builder import prompt_for_sample
+        from src.prototype.core import COMPARE_MODES
+        self.n_ask_base += 1
+        prompting = {"mode": COMPARE_MODES[key]["prompt_mode"], "ocr": {"template": self.ocr_cfg["template"]}}
+        prompt = prompt_for_sample(
+            {"question": question, "ocr_texts": [], "question_id": "proto"}, prompting)
+        return {
+            "key": key,
+            "label": COMPARE_MODES[key]["label"],
+            "answer": "(dữ liệu mẫu) Zero-shot",
+            "prompt": prompt,
+            "sec_model": 0.02,
+        }
+
+    def ask(self, image_path: str, question: str,
+            ocr_lines: Optional[List[Dict[str, Any]]] = None,
+            ocr_timing: Optional[Dict[str, Any]] = None,
+            compare: Sequence[str] = ()) -> Dict[str, Any]:
         from PIL import Image
         from src.data.ocr import lines_to_texts
         from src.prompting.builder import prompt_for_sample
-        from src.prototype.core import conf_level, is_yes_no_question, normalize_yes_no
+        from src.prototype.core import COMPARE_MODES, conf_level, is_yes_no_question, normalize_yes_no
+        self.n_ask += 1
         t0 = time.time()
         with Image.open(image_path) as im:
             w, h = im.size
@@ -430,15 +451,36 @@ class MockBackend:
             ans = "cửa hàng mẫu" if any(x in q for x in ("tên", "biển", "chữ")) else "màu đỏ"
             mode, cuts = "open", self.settings["cuts_open"]
         sec_ocr = 0.01
-        return {"mode": mode, "answer": ans, "confidence": conf, "level": conf_level(conf, cuts), "prompt": prompt,
-                "ocr_lines": lines, "ocr_texts": texts, "sec_ocr": sec_ocr, "sec": time.time() - t0,
-                "sec_total": time.time() - t0 + sec_ocr}
+        out = {"mode": mode, "answer": ans, "confidence": conf, "level": conf_level(conf, cuts), "prompt": prompt,
+               "ocr_lines": lines, "ocr_texts": texts, "sec_ocr": sec_ocr, "sec": time.time() - t0,
+               "sec_total": time.time() - t0 + sec_ocr}
+        if not compare:
+            return out
+        items = []
+        for key in compare:
+            if key not in COMPARE_MODES:
+                items.append({"key": key, "label": str(key),
+                              "error": "không có chế độ này (dữ liệu mẫu)"})
+                continue
+            pb = {"mode": COMPARE_MODES[key]["prompt_mode"], "ocr": {"template": self.ocr_cfg["template"]}}
+            prompt_b = prompt_for_sample(
+                {"question": question, "ocr_texts": texts, "question_id": "proto"}, pb)
+            items.append({
+                "key": key,
+                "label": COMPARE_MODES[key]["label"],
+                "answer": f"(dữ liệu mẫu) {COMPARE_MODES[key]['label']}",
+                "prompt": prompt_b,
+                "sec_model": 0.02,
+            })
+        out["compare"] = items
+        out["sec_compare"] = 0.02 * len(items)
+        return out
 
 
 def _rss_gb_tree() -> float:
-    """RSS GB của tiến trình hiện tại + mọi tiến trình con (OCR worker).
+    """RSS GB of the current process + all child processes (OCR worker).
 
-    Không gồm bộ nhớ dùng chung / GPU (xem Task Manager / sys_ram_*).
+    Excludes shared memory / GPU (see Task Manager / sys_ram_*).
     """
     try:
         import psutil
@@ -455,7 +497,7 @@ def _rss_gb_tree() -> float:
 
 
 class SysRamSampler:
-    """Lấy mẫu psutil.virtual_memory() mỗi `interval` s trên thread nền (RAM toàn máy)."""
+    """Sample psutil.virtual_memory() every `interval` s on a background thread (whole-machine RAM)."""
 
     def __init__(self, interval: float = 0.5):
         self.interval = interval
@@ -501,7 +543,7 @@ class SysRamSampler:
 
 
 def _free_backend(backend) -> None:
-    """Giải phóng model khỏi VRAM/RAM trước khi thoát vì lỗi OCR."""
+    """Free the model from VRAM/RAM before exiting because of an OCR error."""
     try:
         import gc
         import torch
@@ -517,12 +559,12 @@ def make_real_backend(adapter: str, config: str, settings: Dict[str, Any], ocr_c
                       ocr_device: str = "gpu", ocr_python: Optional[str] = None, ocr_log: Optional[str] = None,
                       expect_adapter_sha: Optional[str] = None, allow_ocr_mismatch: bool = False,
                       sequential_start: bool = False, keep_sys_ram_sampler: bool = False):
-    """Model thật: OCR worker + Qwen/adapter.
+    """Real model: OCR worker + Qwen/adapter.
 
-    Mặc định (sequential_start=False): spawn OCR worker trước (không chờ), nạp Backend song song,
-    rồi wait_ready + check_engine. sequential_start=True: giữ thứ tự cũ (OCR sẵn sàng → check → nạp model).
+    Default (sequential_start=False): spawn the OCR worker first (without waiting), load the Backend in parallel,
+    then wait_ready + check_engine. sequential_start=True: keep the old order (OCR ready → check → load model).
 
-    keep_sys_ram_sampler=True: không dừng sampler khi trả về (main dừng khi HTTP sẵn sàng).
+    keep_sys_ram_sampler=True: do not stop the sampler on return (main stops it when HTTP is ready).
     """
     from src.eval.run_baseline import adapter_fingerprint
     from src.prototype.core import Backend
@@ -539,7 +581,7 @@ def make_real_backend(adapter: str, config: str, settings: Dict[str, Any], ocr_c
     fp = adapter_fingerprint(adapter)
     if expect_adapter_sha and fp["weights_sha256"] != expect_adapter_sha:
         sampler.stop()
-        raise SystemExit(f"❌ adapter {fp['weights_sha256'][:12]} ≠ adapter đã kiểm {expect_adapter_sha[:12]}")
+        raise SystemExit(f"❌ adapter {fp['weights_sha256'][:12]} ≠ verified adapter {expect_adapter_sha[:12]}")
     _bump_ram()
 
     backend = None
@@ -553,7 +595,7 @@ def make_real_backend(adapter: str, config: str, settings: Dict[str, Any], ocr_c
             chk = check_engine_matches_cache(client.info)
             if not chk["ok"] and not allow_ocr_mismatch:
                 client.close()
-                raise SystemExit(f"❌ engine OCR khác engine đã dựng cache: {chk['diff']}")
+                raise SystemExit(f"❌ OCR engine differs from the engine that built the cache: {chk['diff']}")
             t_model0 = time.time()
             backend = Backend(adapter, config, ocr_fn=client.lines, ocr_template=ocr_cfg["template"],
                               ocr_max_chars=ocr_cfg["max_chars"], ocr_min_conf=ocr_cfg["min_conf"],
@@ -562,7 +604,7 @@ def make_real_backend(adapter: str, config: str, settings: Dict[str, Any], ocr_c
             sec_model = time.time() - t_model0
             _bump_ram()
         else:
-            # Song song: spawn OCR → nạp Qwen → chờ OCR ready → check engine
+            # Parallel: spawn OCR → load Qwen → wait until OCR is ready → check engine
             client = OCRWorkerClient(backend=ocr_cfg["backend"], device=ocr_device, python=ocr_python,
                                      log_path=ocr_log, wait_ready=False)
             _bump_ram()
@@ -580,7 +622,7 @@ def make_real_backend(adapter: str, config: str, settings: Dict[str, Any], ocr_c
             if not chk["ok"] and not allow_ocr_mismatch:
                 client.close()
                 _free_backend(backend)
-                raise SystemExit(f"❌ engine OCR khác engine đã dựng cache: {chk['diff']}")
+                raise SystemExit(f"❌ OCR engine differs from the engine that built the cache: {chk['diff']}")
     except Exception:
         sampler.stop()
         if client is not None:
@@ -595,8 +637,8 @@ def make_real_backend(adapter: str, config: str, settings: Dict[str, Any], ocr_c
     backend.ocr_read = client.read  # sec_det/sec_rec cho bench / UI latency
     backend.is_mock = False
     _bump_ram()
-    # sec_start_ocr: tương thích log cũ = thời điểm OCR sẵn sàng (+ check ở đường tuần tự đã gồm trong ready)
-    # proc_rss_peak_gb: RSS tiến trình+con (không gồm shared/GPU). sys_ram_*: RAM toàn máy (virtual_memory).
+    # sec_start_ocr: compatible with old logs = time when OCR is ready (+ the check on the sequential path is included in ready)
+    # proc_rss_peak_gb: RSS of the process + children (excluding shared/GPU). sys_ram_*: whole-machine RAM (virtual_memory).
     info: Dict[str, Any] = {
         "adapter": fp,
         "ocr_engine": client.info,
@@ -607,7 +649,7 @@ def make_real_backend(adapter: str, config: str, settings: Dict[str, Any], ocr_c
         "sec_model_load": round(sec_model, 1),
         "sec_start_total": round(time.time() - t0, 1),
         "proc_rss_peak_gb": round(proc_rss_peak, 2),
-        # alias tương thích log/bench cũ
+        # alias kept for compatibility with old logs/benchmarks
         "ram_peak_gb": round(proc_rss_peak, 2),
     }
     if keep_sys_ram_sampler:
@@ -618,7 +660,7 @@ def make_real_backend(adapter: str, config: str, settings: Dict[str, Any], ocr_c
 
 
 def _print_startup_when_ready(info: Dict[str, Any], port: int, timeout_s: float = 300.0) -> None:
-    """Chờ HTTP sẵn sàng, dừng SysRamSampler, in dòng Khởi động (kèm sys_ram_*)."""
+    """Wait until HTTP is ready, stop SysRamSampler, print the startup line (with sys_ram_*)."""
     import urllib.request
 
     sampler: Optional[SysRamSampler] = info.pop("_sys_ram_sampler", None)
@@ -633,26 +675,28 @@ def _print_startup_when_ready(info: Dict[str, Any], port: int, timeout_s: float 
             time.sleep(0.5)
     if sampler is not None:
         info.update(sampler.stop())
-    # làm mới proc RSS một lần nữa khi server đã lên
+    # refresh proc RSS once more when the server is up
     try:
         info["proc_rss_peak_gb"] = round(max(float(info.get("proc_rss_peak_gb") or 0), _rss_gb_tree()), 2)
         info["ram_peak_gb"] = info["proc_rss_peak_gb"]
     except Exception:
         pass
-    print("Khởi động:", json.dumps(info, ensure_ascii=False), flush=True)
+    print("Startup:", json.dumps(info, ensure_ascii=False), flush=True)
 
 
 # =============================================================================
-# 5) GIAO DIỆN
+# 5) INTERFACE
 # =============================================================================
 class Handler:
-    """Xử lý một lượt hỏi: kiểm đầu vào -> chuẩn bị ảnh -> backend -> hiển thị. Ghi log số đo (tuỳ chọn)."""
+    """Handle one question turn: check input -> prepare image -> backend -> display. Logs measurements (optional)."""
 
     def __init__(self, backend, settings: Dict[str, Any], ocr_cfg: Dict[str, Any], log_jsonl: Optional[str] = None,
-                 tmp_dir: Optional[str] = None, ocr_cache: Optional[OCRResultCache] = None):
+                 tmp_dir: Optional[str] = None, ocr_cache: Optional[OCRResultCache] = None,
+                 show_selector: bool = True):
         self.backend, self.settings, self.ocr_cfg, self.log_jsonl = backend, settings, ocr_cfg, log_jsonl
         self.tmp_dir = tmp_dir or tempfile.mkdtemp(prefix="vivqa_proto_")
         self.ocr_cache = ocr_cache
+        self.show_selector = show_selector
         self._current_key: Optional[str] = None
 
     def _log(self, rec: Dict[str, Any]) -> None:
@@ -661,7 +705,7 @@ class Handler:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
     def _prepare_keyed(self, image_path: str) -> Tuple[str, Dict[str, Any], str]:
-        """prepare_image + ổn định path theo sha1(bytes) để prefetch/cache trùng key."""
+        """prepare_image + stable path by sha1(bytes) so that prefetch/cache share the key."""
         used, info = prepare_image(image_path, self.tmp_dir)
         key = sha1_file(used)
         if used != image_path:
@@ -679,7 +723,7 @@ class Handler:
         return used, info, key
 
     def prefetch_ocr(self, image_path: Optional[str]) -> None:
-        """A1: chạy OCR nền khi ảnh được tải / đổi (Gradio change)."""
+        """A1: run OCR in the background when an image is loaded / changed (Gradio change)."""
         if not image_path or self.ocr_cache is None or getattr(self.backend, "is_mock", False):
             self._current_key = None
             return
@@ -691,11 +735,12 @@ class Handler:
             print(f"[prefetch_ocr] {type(e).__name__}: {e}")
 
     def on_clear(self) -> None:
-        """Xoá: không dùng nhầm OCR ảnh cũ cho lượt sau (bỏ key hiện tại khỏi theo dõi)."""
+        """Clear: never reuse an old image's OCR for the next turn (drop the current key from tracking)."""
         self._current_key = None
 
-    def __call__(self, image_path: Optional[str], question: Optional[str]):
+    def __call__(self, image_path: Optional[str], question: Optional[str], model_choice: str = "final"):
         from PIL import Image
+        model_choice = model_choice or "final"
         q = (question or "").strip()
         err = None
         if not image_path:
@@ -707,12 +752,34 @@ class Handler:
         if err:
             return f"<div class='vv-card'>⚠️ {html.escape(err)}</div>", "", None, "", ""
         used = None
-        rec: Dict[str, Any] = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), "app": APP_VERSION}
+        rec: Dict[str, Any] = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), "app": APP_VERSION,
+                               "model_choice": model_choice}
         try:
             used, info, key = self._prepare_keyed(image_path)
             self._current_key = key
             rec.update({"img_orig": info["orig_size"], "img_used": info["used_size"], "rotated": info["rotated"],
                         "resized": info["resized"]})
+            if model_choice == "zero_shot":
+                base = self.backend.ask_base(used, q)
+                raw = str(base.get("answer") or "")
+                body = html.escape(raw) if raw.strip() else "<i>(model không trả lời)</i>"
+                answer_html = (
+                    "<div class='vv-card'><div class='vv-mode'>Câu trả lời · Zero-shot</div>"
+                    f"<div class='vv-ans'>{body}</div></div>"
+                )
+                sec = base.get("sec_model")
+                sec_txt = f"{sec:.2f} s".replace(".", ",") if isinstance(sec, (int, float)) else "—"
+                details_md = "\n".join([
+                    f"- **Thời gian mô hình:** {sec_txt}",
+                    "",
+                    "**Prompt gửi cho model:**",
+                    "```text",
+                    base.get("prompt") or "",
+                    "```",
+                ])
+                rec.update({"ok": True})
+                self._log(rec)
+                return answer_html, "", None, "", details_md
             ocr_lines = None
             ocr_timing = None
             t_wait0 = time.perf_counter()
@@ -721,7 +788,7 @@ class Handler:
                 wait_s = time.perf_counter() - t_wait0
                 ocr_lines = entry["lines"]
                 src = entry.get("ocr_source", "fresh")
-                # đã có sẵn trong cache trước khi bấm → không tính OCR vào tường
+                # already in the cache before the click → OCR not counted in wall time
                 if src == "cache":
                     ocr_timing = {"sec_det": 0.0, "sec_rec": 0.0, "sec_ocr": 0.0,
                                   "ocr_source": "cache"}
@@ -731,7 +798,7 @@ class Handler:
                 else:
                     ocr_timing = {"sec_det": entry.get("sec_det", 0.0), "sec_rec": entry.get("sec_rec", 0.0),
                                   "sec_ocr": entry.get("sec", wait_s), "ocr_source": "fresh"}
-                r = self.backend.ask(used, q, ocr_lines=ocr_lines, ocr_timing=ocr_timing)
+                r = self.backend.ask(used, q, ocr_lines=ocr_lines, ocr_timing=ocr_timing, compare=())
                 r["sec_ocr_wall"] = wait_s if src != "cache" else 0.0
                 if src == "cache":
                     r["ocr_source"] = "cache"
@@ -740,8 +807,14 @@ class Handler:
                 else:
                     r["ocr_source"] = src
             else:
-                r = self.backend.ask(used, q)
+                r = self.backend.ask(used, q, compare=())
             out = render_result(r, info, self.settings, self.ocr_cfg)
+            if self.show_selector:
+                out["answer_html"] = out["answer_html"].replace(
+                    "<div class='vv-mode'>Câu trả lời</div>",
+                    "<div class='vv-mode'>Câu trả lời · Final Model</div>",
+                    1,
+                )
             boxes = draw_ocr_boxes(used, r.get("ocr_lines") or [], out["evidence"]) if r.get("ocr_lines") \
                 else display_copy(Image.open(used).convert("RGB"))
             rec.update({"ok": True, "mode": r["mode"], "level": r["level"], "n_ocr_lines": len(r.get("ocr_lines") or []),
@@ -749,12 +822,12 @@ class Handler:
                         "sec_total": r.get("sec_total"), "ocr_source": r.get("ocr_source")})
             self._log(rec)
             return out["answer_html"], out["warnings_md"], boxes, out["ocr_html"], out["details_md"]
-        except Exception as e:                            # lỗi hiện cho người dùng, không làm sập app
+        except Exception as e:                            # errors are shown to the user, they do not crash the app
             rec.update({"ok": False, "error": type(e).__name__})
             self._log(rec)
             return (f"<div class='vv-card'>⚠️ Không xử lý được: {html.escape(str(e)[:400])}</div>", "", None, "", "")
         finally:
-            # Có OCR cache: giữ ocr_<sha1>.png. Không cache / mock: xoá tạm như trước (selftest).
+            # With OCR cache: keep ocr_<sha1>.png. No cache / mock: delete the temp file as before (selftest).
             if used and used != image_path and os.path.exists(used):
                 base = os.path.basename(used)
                 keep = self.ocr_cache is not None and base.startswith("ocr_")
@@ -765,13 +838,12 @@ class Handler:
                         pass
 
 
-def build_demo(handler: Handler, examples: Optional[List[List[str]]] = None):
-    os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")      # không gửi số liệu sử dụng ra ngoài
+def build_demo(handler: Handler, examples: Optional[List[List[str]]] = None,
+               model_default: str = "zero_shot", show_selector: bool = True):
+    os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")      # do not send usage statistics out
     import gradio as gr
     is_mock = getattr(handler.backend, "is_mock", False)
-    header = ("<h2 style='margin:0'>ViVQA-VLM · Hỏi đáp hình ảnh tiếng Việt</h2>"
-              "<div class='vv-mode'>Qwen2.5-VL-3B (4-bit) + adapter QLoRA dùng chung (SH) · đọc chữ trong ảnh bằng "
-              "PaddleOCR + VietOCR · trả lời ngắn bằng tiếng Việt</div>")
+    header = "<h2 style='margin:0'>ViVQA-VLM · Hỏi đáp hình ảnh tiếng Việt</h2>"
     if is_mock:
         header += ("<div class='vv-mock'>⚠️ <b>Chế độ thử giao diện (backend giả)</b>: câu trả lời và chữ OCR là "
                    "dữ liệu mẫu cố định, <b>không</b> phải kết quả của model.</div>")
@@ -783,6 +855,13 @@ def build_demo(handler: Handler, examples: Optional[List[List[str]]] = None):
                                   height=380)
                 q_in = gr.Textbox(label="Câu hỏi (tiếng Việt)", lines=2, max_lines=4,
                                   placeholder="Ví dụ: cửa hàng có biển màu vàng là nơi nào?  ·  Trong ảnh có con mèo không?")
+                model_in = None
+                if show_selector:
+                    model_in = gr.Radio(
+                        label="Mô hình",
+                        choices=[("Zero-shot", "zero_shot"), ("Final Model", "final")],
+                        value=model_default,
+                    )
                 with gr.Row():
                     btn = gr.Button("Trả lời", variant="primary")
                     clr = gr.Button("Xoá")
@@ -795,24 +874,29 @@ def build_demo(handler: Handler, examples: Optional[List[List[str]]] = None):
                     ocr_img = gr.Image(type="pil", label="Vùng chữ, đánh số theo thứ tự đọc (xanh = khớp câu trả lời)",
                                        interactive=False, height=300, format="jpeg")
                     ocr_out = gr.HTML()
-                with gr.Accordion("Chi tiết kỹ thuật", open=False):
-                    det_out = gr.Markdown()
-                with gr.Accordion("Về mức tin cậy", open=False):
-                    gr.Markdown(CONF_EXPLAIN)
         gr.HTML(f"<div class='vv-disc'>{DISCLAIMER}</div>")
-        outs = [ans_out, warn_out, ocr_img, ocr_out, det_out]
-        btn.click(handler, [img_in, q_in], outs)
-        q_in.submit(handler, [img_in, q_in], outs)
+        outs = [ans_out, warn_out, ocr_img, ocr_out]
+        # v2.6: Handler still returns 5 values (log/selftest); the UI no longer shows the technical-details panel
+        def _answer_sel(img, q, model):
+            return handler(img, q, model)[:4]
+        def _answer(img, q):
+            return handler(img, q)[:4]
+        if show_selector:
+            btn.click(_answer_sel, [img_in, q_in, model_in], outs)
+            q_in.submit(_answer_sel, [img_in, q_in, model_in], outs)
+        else:
+            btn.click(_answer, [img_in, q_in], outs)
+            q_in.submit(_answer, [img_in, q_in], outs)
         img_in.change(handler.prefetch_ocr, [img_in], None)
         def _clear():
             handler.on_clear()
-            return None, "", EMPTY_ANSWER, "", None, "", ""
+            return None, "", EMPTY_ANSWER, "", None, ""
         clr.click(_clear, None, [img_in, q_in] + outs)
     return demo
 
 
 def load_examples(path: Optional[str]) -> Optional[List[List[str]]]:
-    """File JSON [{"image": đường dẫn, "question": ...}] -> ví dụ cho giao diện (bỏ ảnh không tồn tại)."""
+    """JSON file [{"image": path, "question": ...}] -> examples for the interface (images that do not exist are skipped)."""
     if not path:
         return None
     with open(path, encoding="utf-8") as f:
@@ -822,7 +906,7 @@ def load_examples(path: Optional[str]) -> Optional[List[List[str]]]:
 
 
 # =============================================================================
-# 6) KIỂM THỬ OFFLINE
+# 6) OFFLINE TESTS
 # =============================================================================
 def _selftest() -> None:
     import re
@@ -830,19 +914,19 @@ def _selftest() -> None:
     tmp = tempfile.mkdtemp(prefix="vvapp_")
     st = load_ui_settings()
     ocr_cfg = load_ocr_selection()
-    # (1) thiết lập đọc đúng từ kết quả notebook 23
+    # (1) settings are read from the notebook 23 results
     assert st["verdicts"] == {"R-PAR": "ĐẠT", "R-CONF": "ĐẠT", "R-YB-det": "ĐẠT"}, st["verdicts"]
     assert abs(st["cuts_open"][0] - 0.8393393371447103) < 1e-12 and abs(st["cuts_open"][1] - 0.9581924825031203) < 1e-12
     assert abs(st["cuts_yn"][0] - 0.97547745352307) < 1e-12 and st["tau"] == 4.85
-    assert st["show_number_open"] is False and st["show_number_yn"] is False     # ECE 0,198 và 0,0505 > 0,05
+    assert st["show_number_open"] is False and st["show_number_yn"] is False     # ECE 0.198 and 0.0505 > 0.05
     require_verified(st)
     try:
         require_verified({**st, "verdicts": {**st["verdicts"], "R-PAR": "KHÔNG ĐẠT"}})
-        raise AssertionError("luật chưa ĐẠT phải chặn model thật")
+        raise AssertionError("rules that have not PASSED must block the real model")
     except SystemExit:
         pass
     assert ocr_cfg["backend"] == "paddledet_vietocr" and ocr_cfg["max_chars"] == 600
-    # (2) ảnh: file thường đi nguyên; cờ xoay EXIF -> xoay; ảnh lớn -> thu nhỏ; định dạng lạ -> lỗi rõ
+    # (2) images: normal files pass unchanged; EXIF rotation flag -> rotate; large image -> downscale; unknown format -> clear error
     p_ok = os.path.join(tmp, "ok.jpg")
     Image.new("RGB", (640, 480), (200, 30, 30)).save(p_ok, quality=90)
     raw = open(p_ok, "rb").read()
@@ -850,21 +934,21 @@ def _selftest() -> None:
     assert used == p_ok and not info["reencoded"] and open(used, "rb").read() == raw
     p_rot = os.path.join(tmp, "rot.jpg")
     ex = Image.Exif()
-    ex[274] = 6                                            # chụp dọc, cần xoay 90°
+    ex[274] = 6                                            # portrait shot, needs a 90° rotation
     Image.new("RGB", (400, 300), "white").save(p_rot, exif=ex)
     used, info = prepare_image(p_rot, tmp)
     assert info["rotated"] and Image.open(used).size == (300, 400) and used.endswith(".png")
-    p_phone = os.path.join(tmp, "phone.jpg")                # ảnh điện thoại 12 MP như ảnh ViTextVQA -> đi nguyên file
+    p_phone = os.path.join(tmp, "phone.jpg")                # a 12 MP phone photo like ViTextVQA images -> passed as the original file
     Image.new("RGB", (4032, 3024), "white").save(p_phone)
     used, info = prepare_image(p_phone, tmp)
     assert used == p_phone and not info["resized"] and not info["reencoded"]
-    used, info = prepare_image(p_phone, tmp, max_side=MAX_SIDE_W13)    # đường W13 vẫn tái lập được
+    used, info = prepare_image(p_phone, tmp, max_side=MAX_SIDE_W13)    # the W13 path is still reproducible
     assert info["resized"] and max(Image.open(used).size) == MAX_SIDE_W13
     ev = draw_ocr_boxes(p_phone, [{"text": "A", "box": [3000, 2000, 3900, 2900]}], [0])
-    assert max(ev.size) == DISPLAY_MAX_SIDE and ev.size == (1280, 960)      # chỉ ảnh hiển thị nhỏ đi
-    assert ev.getpixel((int(3000 / 3.15) + 2, int(2400 / 3.15)))[0] < 100         # khung xanh (R thấp) vẫn đúng chỗ sau thu nhỏ
-    assert ev.getpixel((int(3000 / 3.15) - 20, int(2400 / 3.15)))[0] > 200        # ngoài khung vẫn trắng
-    assert draw_ocr_boxes(p_ok, [], []).size == (640, 480)                    # ảnh nhỏ giữ nguyên
+    assert max(ev.size) == DISPLAY_MAX_SIDE and ev.size == (1280, 960)      # only the displayed image gets smaller
+    assert ev.getpixel((int(3000 / 3.15) + 2, int(2400 / 3.15)))[0] < 100         # the blue box (low R) is still in the right place after downscaling
+    assert ev.getpixel((int(3000 / 3.15) - 20, int(2400 / 3.15)))[0] > 200        # outside the box is still white
+    assert draw_ocr_boxes(p_ok, [], []).size == (640, 480)                    # small image unchanged
     p_big = os.path.join(tmp, "big.jpg")
     Image.new("RGB", (6400, 120), "white").save(p_big)
     used, info = prepare_image(p_big, tmp)
@@ -873,18 +957,18 @@ def _selftest() -> None:
     open(p_bad, "wb").write(b"khong phai anh")
     try:
         prepare_image(p_bad, tmp)
-        raise AssertionError("file hỏng phải báo lỗi")
+        raise AssertionError("a corrupted file must raise an error")
     except ValueError as e:
         assert "JPG hoặc PNG" in str(e)
-    # (3) bằng chứng OCR
+    # (3) OCR evidence
     L = [{"text": "ĐẠI LÝ XỔ SỐ MIỀN BẮC", "box": [0, 0, 1, 1]}, {"text": "Collee Juice", "box": [0, 0, 1, 1]},
          {"text": "PHỞ", "box": [0, 0, 1, 1]}]
     assert evidence_lines("đại lý xổ số miền bắc", L) == [0]
-    assert evidence_lines("phở", L) == [2]                  # khớp nguyên dòng
-    assert evidence_lines("quán phở bò", L) == []           # dòng ngắn (< 4 ký tự) không tính khớp ngược
+    assert evidence_lines("phở", L) == [2]                  # whole-line match
+    assert evidence_lines("quán phở bò", L) == []           # short lines (< 4 characters) are not counted as reverse matches
     assert evidence_lines("collee juice và phở", L) == [1]
     assert evidence_lines("màu đỏ", L) == [] and evidence_lines("", L) == []
-    # (4) hiển thị: KHÔNG có con số độ tin cậy, đúng mức, cảnh báo đúng
+    # (4) display: NO confidence number, correct level, correct warning
     base = {"answer": "màu đỏ", "confidence": 0.9731, "prompt": "Câu hỏi: x", "ocr_lines": [], "ocr_texts": [],
             "sec_ocr": 0.4, "sec": 0.5, "sec_total": 0.9}
     info0 = {"orig_size": [640, 480], "used_size": [640, 480], "rotated": False, "resized": False, "reencoded": False}
@@ -898,17 +982,17 @@ def _selftest() -> None:
     out = render_result({**base, "mode": "yesno", "answer": "không", "level": "Thấp"}, info0, st, ocr_cfg)
     assert "Độ tin cậy thấp" in out["warnings_md"] and "có/không" in out["warnings_md"]
     out = render_result({**base, "mode": "open", "answer": "<b>x</b>", "level": "Trung bình"}, info0, st, ocr_cfg)
-    assert "&lt;b&gt;x&lt;/b&gt;" in out["answer_html"]      # chữ của model được escape
+    assert "&lt;b&gt;x&lt;/b&gt;" in out["answer_html"]      # the model's text is escaped
     many = [{"text": f"dòng chữ số {i} " + "x" * 40, "conf": 0.9, "box": [0, 0, 5, 5]} for i in range(20)]
     from src.data.ocr import lines_to_texts
     texts, cut = lines_to_texts({"lines": many}, 600, 0.0)
     out = render_result({**base, "mode": "open", "level": "Cao", "ocr_lines": many, "ocr_texts": texts},
                         info0, st, ocr_cfg)
-    assert cut and out["truncated"] and f"chỉ {len(texts)}/20 dòng" in out["warnings_md"]
+    assert cut and out["truncated"] and "dòng đầu" not in out["warnings_md"]   # v2.6: no OCR-cut notice
     shown = render_result({**base, "mode": "open", "level": "Cao"}, info0,
                           {**st, "show_number_open": True}, ocr_cfg)["answer_html"]
-    assert "97%" in shown                                  # nếu sau này ECE ≤ 0,05 thì mới hiện số
-    # (5) chạy trọn một lượt với backend giả (prompt dựng bằng builder thật)
+    assert "97%" in shown                                  # the number is shown only if ECE ≤ 0.05 later
+    # (5) run one full pass with the fake backend (prompt built with the real builder)
     log = os.path.join(tmp, "q.jsonl")
     htmp = tempfile.mkdtemp(prefix="vvapp_h_")
     h = Handler(MockBackend(st, ocr_cfg), st, ocr_cfg, log_jsonl=log, tmp_dir=htmp)
@@ -919,7 +1003,7 @@ def _selftest() -> None:
     assert 'Trả lời "có" hoặc "không".' in d and "có/không" in a
     a, w, im, o, d = h(p_rot, "ảnh không chữ này màu gì")
     assert "Không đọc được chữ" in w and "xoay theo EXIF" in w
-    assert not os.listdir(htmp), "ảnh tạm phải bị xoá sau mỗi lượt"
+    assert not os.listdir(htmp), "temporary images must be deleted after each turn"
     a, *_ = h(None, "câu hỏi")
     assert "Chưa có ảnh" in a
     a, *_ = h(p_ok, "   ")
@@ -929,39 +1013,161 @@ def _selftest() -> None:
     recs = [json.loads(x) for x in open(log, encoding="utf-8")]
     assert len(recs) == 4 and [r["ok"] for r in recs] == [True, True, True, False]
     flat = json.dumps(recs, ensure_ascii=False)
-    assert "con mèo" not in flat and "cửa hàng" not in flat, "log không được chứa câu hỏi / câu trả lời"
-    # (6) dựng được giao diện Gradio (không mở cổng)
+    assert "con mèo" not in flat and "cửa hàng" not in flat, "the log must not contain questions / answers"
+    assert all(r["model_choice"] == "final" and "compare_mode" not in r and "sec_compare" not in r for r in recs)
+    # (4b) v2.5 selector: one answer at a time; --no_model_selector keeps the Final Model HTML
+    from src.prototype.core import _selftest_compare
+    _selftest_compare()
+    q_cmp = "tên cửa hàng là gì"
+    banned = ("EM trên tập test", "Chưa huấn luyện", "Đã tinh chỉnh", "xử lý kém")
+    mb = MockBackend(st, ocr_cfg)
+    h_sel = Handler(mb, st, ocr_cfg, show_selector=True, tmp_dir=tempfile.mkdtemp(prefix="vvapp_sel_"))
+    a_z, w_z, im_z, o_z, d_z = h_sel(p_ok, q_cmp, "zero_shot")
+    assert "Câu trả lời · Zero-shot" in a_z and "(dữ liệu mẫu) Zero-shot" in a_z
+    assert "Độ tin cậy" not in a_z
+    assert w_z == "" and im_z is None and o_z == ""
+    assert mb.n_ask == 0 and mb.n_ask_base == 1
+    assert f"Câu hỏi: {q_cmp}" in d_z and "Thời gian mô hình" in d_z
+    r_final = mb.ask(p_ok, q_cmp, compare=())
+    direct = render_result(r_final, info0, st, ocr_cfg)["answer_html"]
+    expected = direct.replace(
+        "<div class='vv-mode'>Câu trả lời</div>",
+        "<div class='vv-mode'>Câu trả lời · Final Model</div>",
+        1,
+    )
+    n_ask_before, n_base_before = mb.n_ask, mb.n_ask_base
+    a_f, w_f, im_f, o_f, d_f = h_sel(p_ok, q_cmp, "final")
+    assert mb.n_ask == n_ask_before + 1 and mb.n_ask_base == n_base_before
+    assert a_f == expected and "Độ tin cậy:" in a_f and im_f is not None
+    for blob in (a_z, w_z, o_z, d_z, a_f, w_f, o_f, d_f):
+        for s in banned:
+            assert s not in blob, (s, blob[:200])
+    mb_off = MockBackend(st, ocr_cfg)
+    h_off = Handler(mb_off, st, ocr_cfg, show_selector=False, tmp_dir=tempfile.mkdtemp(prefix="vvapp_off_"))
+    r_off = mb_off.ask(p_ok, q_cmp, compare=())
+    direct_off = render_result(r_off, info0, st, ocr_cfg)["answer_html"]
+    a_off, *_ = h_off(p_ok, q_cmp, "final")
+    assert a_off == direct_off
+    assert a_off.startswith("<div class='vv-card'><div class='vv-mode'>Câu trả lời</div>")
+    r_yn = MockBackend(st, ocr_cfg).ask(p_ok, "Trong ảnh có con mèo không?", compare=("b1",))
+    assert 'Trả lời "có" hoặc "không".' in r_yn["prompt"]
+    assert 'Trả lời "có" hoặc "không".' not in r_yn["compare"][0]["prompt"]
+    import src.prototype.core as core
+    ocr_calls = {"n": 0}
+
+    class _Ctx:
+        def __init__(self, model):
+            self.model = model
+
+        def __enter__(self):
+            self.model.adapter_on = False
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self.model.adapter_on = True
+            return False
+
+    class _Model:
+        def __init__(self):
+            self.adapter_on = True
+            self.device = "cpu"
+
+        def disable_adapter(self):
+            return _Ctx(self)
+
+    class _Proc:
+        def batch_decode(self, seqs, skip_special_tokens=True, clean_up_tokenization_spaces=False):
+            return ["  câu gốc  "]
+
+    def fake_build(processor, image_path, prompt_text, device=None):
+        return {"input_ids": "patched"}
+
+    def fake_gen(model, inputs, max_new_tokens=32):
+        assert model.adapter_on is False and max_new_tokens == 32
+        return [7, 8], [-0.1, -0.2]
+
+    def ocr_fn(_path):
+        ocr_calls["n"] += 1
+        return []
+
+    old_b, old_g = core.build_inputs, core.generate_from_inputs
+    core.build_inputs = fake_build
+    core.generate_from_inputs = fake_gen
+    try:
+        b = core.Backend.__new__(core.Backend)
+        q_base = "biển hiệu ghi gì"
+        b.cfg = {"prompting": {"mode": "ocr", "ocr": {"template": "v1"}, "max_new_tokens": 32}}
+        b.model = _Model()
+        b.processor = _Proc()
+        b.ocr_fn = ocr_fn
+        out_base = b.ask_base("x.jpg", q_base)
+        assert b.model.adapter_on is True and ocr_calls["n"] == 0
+        assert out_base["prompt"] == f"Câu hỏi: {q_base}"
+        assert out_base["answer"] == "câu gốc" and out_base["key"] == "b1"
+        assert {"key", "label", "answer", "prompt", "sec_model"} <= set(out_base)
+    finally:
+        core.build_inputs = old_b
+        core.generate_from_inputs = old_g
+    import subprocess
+    import sys
+    rejected = subprocess.run(
+        [sys.executable, "-m", "src.prototype.app", "--compare_default", "goc", "--selftest"],
+        cwd=REPO_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+    )
+    assert rejected.returncode != 0, rejected.stderr
+    assert "unrecognized arguments" in rejected.stderr and "--compare_default" in rejected.stderr, rejected.stderr
+    # (6) the Gradio interface can be built (no port opened)
     try:
         import gradio  # noqa: F401
         has_gr = True
     except ImportError:
         has_gr = False
-        print("⚠ chưa cài gradio -> bỏ qua kiểm dựng giao diện (notebook 24 cài gradio và kiểm lại)")
+        print("⚠ gradio not installed -> skipping the interface build check (notebook 24 installs gradio and rechecks)")
     if has_gr:
-        demo = build_demo(h, examples=[[p_ok, "tên cửa hàng là gì"]])
+        import gradio as gr
+        demo = build_demo(h_sel, examples=[[p_ok, q_cmp]], model_default="zero_shot", show_selector=True)
         assert demo is not None
-    print("✅ selftest app OK (ngưỡng từ summary, ảnh nguyên file / xoay / thu nhỏ, bằng chứng OCR, "
-          "không hiện số độ tin cậy, cảnh báo, backend giả, log không chứa nội dung"
-          + (", dựng Gradio)" if has_gr else ")"))
+        radios = [b for b in demo.blocks.values() if isinstance(b, gr.Radio)]
+        assert len(radios) == 1, radios
+        radio = radios[0]
+        assert radio.label == "Mô hình"
+        assert list(radio.choices) == [("Zero-shot", "zero_shot"), ("Final Model", "final")]
+        assert radio.value == "zero_shot"
+        html_blob = "\n".join(str(getattr(b, "value", "") or "") for b in demo.blocks.values() if isinstance(b, gr.HTML))
+        assert "Qwen2.5-VL-3B" not in html_blob and "So sánh" not in html_blob
+        demo_final = build_demo(h_sel, model_default="final", show_selector=True)
+        radio_f = [b for b in demo_final.blocks.values() if isinstance(b, gr.Radio)]
+        assert len(radio_f) == 1 and radio_f[0].value == "final"
+        demo_off = build_demo(h_off, show_selector=False)
+        assert not any(isinstance(b, gr.Radio) for b in demo_off.blocks.values())
+    print("✅ selftest app OK (thresholds from summary, image as-is / rotated / downscaled, OCR evidence, "
+          "no confidence number shown, warnings, mock backend, log without content, "
+          "v2.5: zero_shot does not call ask, final changes the title, no selector same as render_result, "
+          "argparse rejects --compare_default"
+          + (", building Gradio)" if has_gr else ")"))
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--selftest", action="store_true")
-    ap.add_argument("--mock", action="store_true", help="backend giả (CPU) để duyệt giao diện")
-    ap.add_argument("--adapter", help="thư mục adapter SH (…/W11_SH_…/epoch_1)")
+    ap.add_argument("--mock", action="store_true", help="fake backend (CPU) for reviewing the interface")
+    ap.add_argument("--adapter", help="SH adapter folder (…/W11_SH_…/epoch_1)")
     ap.add_argument("--config", default=os.path.join(REPO_ROOT, "configs", "qwen_lora.yaml"))
-    ap.add_argument("--expect_adapter_sha", help="sha256 trọng số adapter phải trùng (lấy từ meta run W11)")
-    ap.add_argument("--summary", default=None, help=f"mặc định {SUMMARY_REL}")
+    ap.add_argument("--expect_adapter_sha", help="the adapter weight sha256 must match (taken from the W11 run meta)")
+    ap.add_argument("--summary", default=None, help=f"default {SUMMARY_REL}")
     ap.add_argument("--ocr_device", default="gpu")
-    ap.add_argument("--ocr_python", default=None, help="python cho tiến trình OCR (mặc định: python hiện tại)")
+    ap.add_argument("--ocr_python", default=None, help="python for the OCR process (default: the current python)")
     ap.add_argument("--ocr_log", default=None)
     ap.add_argument("--allow_ocr_mismatch", action="store_true")
     ap.add_argument("--sequential-start", action="store_true",
-                    help="khởi động tuần tự như cũ: chờ OCR ready rồi mới nạp Qwen (mặc định: song song)")
+                    help="sequential startup as before: wait for OCR ready, then load Qwen (default: parallel)")
     ap.add_argument("--examples_json", default=None)
-    ap.add_argument("--log_jsonl", default=None, help="ghi số đo từng lượt (không ghi ảnh / câu hỏi / câu trả lời)")
-    ap.add_argument("--share", action="store_true", help="tạo link công khai *.gradio.live (dùng trên Colab)")
+    ap.add_argument("--log_jsonl", default=None, help="log per-turn measurements (no images / questions / answers are logged)")
+    ap.add_argument("--share", action="store_true", help="create a public *.gradio.live link (for use on Colab)")
+    ap.add_argument("--model_default", choices=("zero_shot", "final"), default="zero_shot",
+                    help="initial value of the Model selector")
+    ap.add_argument("--no_model_selector", action="store_true",
+                    help="hide the selector and run only the Final Model")
     ap.add_argument("--port", type=int, default=7860)
     a = ap.parse_args()
     if a.selftest:
@@ -975,7 +1181,7 @@ def main() -> None:
         backend = MockBackend(st, ocr_cfg)
     else:
         if not a.adapter:
-            raise SystemExit("Cần --adapter (hoặc --mock để thử giao diện)")
+            raise SystemExit("--adapter is required (or --mock to try the interface)")
         backend, client, info = make_real_backend(
             a.adapter, a.config, st, ocr_cfg, a.ocr_device, a.ocr_python, a.ocr_log,
             a.expect_adapter_sha, a.allow_ocr_mismatch, sequential_start=a.sequential_start,
@@ -983,13 +1189,14 @@ def main() -> None:
         ocr_cache = OCRResultCache(client.read, max_items=32)
         import atexit
         atexit.register(client.close)
-        # In Khởi động khi HTTP sẵn sàng (sys_ram_* lấy mẫu tới lúc đó)
+        # Print Startup when HTTP is ready (sys_ram_* sampled until then)
         threading.Thread(
             target=_print_startup_when_ready, args=(info, a.port),
             name="startup-log", daemon=True,
         ).start()
-    demo = build_demo(Handler(backend, st, ocr_cfg, a.log_jsonl, ocr_cache=ocr_cache),
-                      load_examples(a.examples_json))
+    show_selector = not a.no_model_selector
+    demo = build_demo(Handler(backend, st, ocr_cfg, a.log_jsonl, ocr_cache=ocr_cache, show_selector=show_selector),
+                      load_examples(a.examples_json), model_default=a.model_default, show_selector=show_selector)
     try:
         demo.queue(default_concurrency_limit=1).launch(share=a.share, server_name="0.0.0.0", server_port=a.port,
                                                        css=CSS, show_error=True)

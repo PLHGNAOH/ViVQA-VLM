@@ -1,24 +1,24 @@
 """
-demo_examples.py — W14 bước 4: chọn ví dụ cho giao diện / video demo bằng LUẬT CỐ ĐỊNH (không chọn tay).
+demo_examples.py — W14 step 4: selects the examples for the interface / demo video with a FIXED RULE (no hand-picking).
 
-Vấn đề: ví dụ demo chọn tay dễ thành "chỉ khoe câu đúng". Ở đây ví dụ được rút TỰ ĐỘNG từ kết quả chạy thật
-của prototype (records.jsonl của run R-LIVE v2, thứ tự mẫu seed 42), theo từng ô sau, lấy câu ĐẦU TIÊN thoả:
+Problem: hand-picked demo examples easily become "showing only correct answers". Here examples are drawn AUTOMATICALLY from real
+prototype runs (records.jsonl of the R-LIVE v2 run, sample order seed 42), for each slot below, taking the FIRST question that satisfies:
 
-  ô                      điều kiện
-  chu_trong_anh (2 câu)  ViTextVQA · có dòng OCR · trả lời đúng (EM) · mức "Cao" · ảnh không xoay
-  anh_xoay_exif          ViTextVQA · ảnh có cờ xoay EXIF (giao diện tự xoay) · có dòng OCR
-  co_khong               ViVQA · câu có/không (yesno-detector-v1)
-  dem                    ViVQA · câu có "bao nhiêu"
-  mau_sac                ViVQA · câu có "màu"
-  tra_loi_sai            ViTextVQA · trả lời SAI (EM = 0) · mức "Thấp"  -> cho thấy giới hạn + cảnh báo
-  anh_that_*             mọi dòng của cau_hoi.csv ảnh thật (nếu có)
+  slot                   condition
+  chu_trong_anh (2 qs)   ViTextVQA · has an OCR line · correct answer (EM) · level "High" · image not rotated
+  anh_xoay_exif          ViTextVQA · image with an EXIF rotation flag (the interface rotates it) · has an OCR line
+  co_khong               ViVQA · yes/no question (yesno-detector-v1)
+  dem                    ViVQA · question containing "bao nhiêu" (how many)
+  mau_sac                ViVQA · question containing "màu" (colour)
+  tra_loi_sai            ViTextVQA · WRONG answer (EM = 0) · level "Low"  -> shows the limits + the warning
+  anh_that_*             every row of the real-photo cau_hoi.csv (if any)
 
-Ô nào không có câu thoả thì bỏ trống (ghi rõ trong bảng). Kết quả: examples.json (cho --examples_json của giao diện)
-+ demo_examples.md (bảng: câu hỏi, đáp án, trả lời, mức — dùng khi quay video).
+A slot with no matching question is left empty (stated in the table). Output: examples.json (for the interface's --examples_json)
++ demo_examples.md (table: question, gold, answer, level — used when recording the video).
 
-Chạy:   python -m src.prototype.demo_examples --records <run>/records.jsonl --image_roots vivqa=<dir> vitextvqa_official=<dir>
+Run:    python -m src.prototype.demo_examples --records <run>/records.jsonl --image_roots vivqa=<dir> vitextvqa_official=<dir>
             [--real_csv <csv> --real_dir <dir>] --out <dir>
-Kiểm:   python -m src.prototype.demo_examples --selftest
+Check:  python -m src.prototype.demo_examples --selftest
 """
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def _conds() -> Dict[str, Callable[[Dict[str, Any]], bool]]:
 
 
 def pick(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Theo thứ tự records (thứ tự mẫu seed 42), mỗi ô lấy câu đầu thoả, không lặp ảnh giữa các ô."""
+    """In record order (seed-42 sample order), each cell takes the first matching question, no image repeated across cells."""
     conds = _conds()
     used_imgs, out = set(), []
     for slot, k, label in SLOTS:
@@ -127,7 +127,7 @@ def _selftest() -> None:
         return {"dataset": ds, "image": im, "question": q, "prediction": pred, "answers": ans, "level": lvl,
                 "n_ocr_lines": n_ocr, "rotated": rot, "mode": "open"}
     recs = [rec("vitextvqa_official", "a.jpg", "tên quán?", "phở", ["phở"]),
-            rec("vitextvqa_official", "a.jpg", "số nhà?", "12", ["12"]),            # cùng ảnh -> không lấy lần 2
+            rec("vitextvqa_official", "a.jpg", "số nhà?", "12", ["12"]),            # same image -> not taken twice
             rec("vitextvqa_official", "b.jpg", "biển ghi gì?", "cấm đỗ", ["cấm đỗ"], lvl="Trung bình"),
             rec("vitextvqa_official", "c.jpg", "giá?", "10k", ["10k"]),
             rec("vitextvqa_official", "d.jpg", "tên?", "x", ["y"], rot=True),
@@ -137,9 +137,9 @@ def _selftest() -> None:
     got = pick(recs)
     slots = [g["slot"] for g in got]
     assert slots == ["chu_trong_anh", "chu_trong_anh", "anh_xoay_exif", "co_khong", "dem", "mau_sac", "tra_loi_sai"], slots
-    assert [g.get("image") for g in got[:2]] == ["a.jpg", "c.jpg"]                  # b.jpg mức Trung bình -> bỏ
+    assert [g.get("image") for g in got[:2]] == ["a.jpg", "c.jpg"]                  # b.jpg at Medium level -> dropped
     assert got[5].get("missing") == 1 and got[6]["image"] == "g.jpg" and got[2]["rotated"]
-    assert pick(list(recs)) == got                                                   # tất định
+    assert pick(list(recs)) == got                                                   # deterministic
     with tempfile.TemporaryDirectory() as td:
         from PIL import Image
         for ds in ("vivqa", "vitextvqa_official"):
@@ -158,17 +158,17 @@ def _selftest() -> None:
         res = build(rp, {"vivqa": os.path.join(td, "vivqa"), "vitextvqa_official": os.path.join(td, "vitextvqa_official")},
                     os.path.join(td, "out"), csvp, real)
         ui = json.load(open(os.path.join(td, "out", "examples.json"), encoding="utf-8"))
-        assert res["n_ui"] == len(ui) == 7 and ui[-1]["image"].endswith("p1.jpg")    # 6 câu dataset + 1 ảnh thật có file
+        assert res["n_ui"] == len(ui) == 7 and ui[-1]["image"].endswith("p1.jpg")    # 6 dataset questions + 1 real photo with a file
         md = open(os.path.join(td, "out", "demo_examples.md"), encoding="utf-8").read()
         assert "không có câu thoả" in md and "(xoay EXIF)" in md
-    print("✅ selftest demo_examples OK (luật cố định, không lặp ảnh, ô trống ghi rõ, ảnh thật, file cho giao diện)")
+    print("✅ selftest demo_examples OK (fixed rule, no repeated images, empty cells labelled, real images, interface file)")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--records")
-    ap.add_argument("--image_roots", nargs="+", default=[], help="tập=thư_mục_ảnh, vd vivqa=/content/vivqa_images")
+    ap.add_argument("--image_roots", nargs="+", default=[], help="set=image_folder, e.g. vivqa=/content/vivqa_images")
     ap.add_argument("--real_csv")
     ap.add_argument("--real_dir")
     ap.add_argument("--out")
@@ -177,7 +177,7 @@ def main() -> None:
         _selftest()
         return
     if not a.records or not a.out:
-        ap.error("cần --records và --out")
+        ap.error("--records and --out are required")
     roots = dict(x.split("=", 1) for x in a.image_roots)
     build(a.records, roots, a.out, a.real_csv, a.real_dir)
 

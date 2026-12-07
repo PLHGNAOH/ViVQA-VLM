@@ -168,7 +168,7 @@ main libraries and their roles; the exact versions are pinned in \path{requireme
 \end{table}
 
 \paragraph{Source-code organisation.} Table~\ref{tab:sd-code} maps the directories of the
-repository to the parts of the system. The repository contains 49 Python modules, 30 Colab
+repository to the parts of the system. The repository contains 50 Python modules, 30 Colab
 notebooks and the logs of 142 runs.
 
 \begin{table}[htbp]
@@ -207,13 +207,15 @@ configuration differs from its signature (Section~\ref{sec:met-setup}).
 
 Figure~\ref{fig:sd-ui} shows the interface; its labels are in Vietnamese because the system is
 intended for Vietnamese users. The left column holds the image (uploaded from a file or pasted
-from the clipboard), the question box and the buttons \emph{Answer} (``\vi{Trả lời}'') and
-\emph{Clear} (``\vi{Xoá}''). The right column shows the answer with its confidence level and
-question mode, a note saying whether the answer matches a line of OCR text, and three
-collapsible panels: the OCR evidence (the image with the text boxes numbered in reading order,
-the matching line in green, and the list of lines), technical details (mode, timing, image
-size, OCR settings and the prompt sent to the model) and an explanation of the confidence
-level. A notice at the bottom states that the system is a research prototype that can give
+from the clipboard), the question box, a model selector with two options, \emph{Zero-shot}
+and \emph{Final Model}, and the buttons \emph{Answer} (``\vi{Trả lời}'') and \emph{Clear}
+(``\vi{Xoá}''). The selector lets the user ask the same question about the same image first to
+the base model (Zero-shot: the adapter is switched off, with the B1 prompt, so no second model
+is loaded) and then to the final model (SH), and compare the two answers one at a time. The
+right column shows the answer with its confidence level and question mode, a note saying
+whether the answer matches a line of OCR text, and a collapsible panel with the OCR evidence
+(the image with the text boxes numbered in reading order, the matching line in green, and the
+list of lines). A notice at the bottom states that the system is a research prototype that can give
 wrong or hallucinated answers, must not be used for important decisions, and does not keep
 the user's images or questions.
 

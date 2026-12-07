@@ -674,9 +674,9 @@ answer and the prediction, not the automatic error type or the OCR text.
 \section{Experimental setup}
 \label{sec:met-setup}
 
-\paragraph{Hardware.} Every training and evaluation run uses one NVIDIA L4 GPU with 24~GB
-on Google Colab Pro. OCR runs on a Tesla T4 GPU in a separate session. No run uses more
-than one GPU.
+\paragraph{Hardware.} Every official training and evaluation run uses one NVIDIA L4 GPU
+with 24~GB on Google Colab Pro (the first zero-shot runs in W04--W06 used the free T4).
+OCR runs on a Tesla T4 GPU in a separate session. No run uses more than one GPU.
 
 \paragraph{Software.} Library versions are pinned in \path{requirements-colab.txt}:
 PyTorch 2.11.0, Transformers 5.17.0, PEFT 0.21.2, bitsandbytes 0.50.2, Accelerate 1.15.0,

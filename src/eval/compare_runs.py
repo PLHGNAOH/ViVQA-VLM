@@ -1,12 +1,12 @@
 """
-compare_runs.py — So sánh BẮT CẶP hai run trên cùng một tập mẫu.
+compare_runs.py — PAIRED comparison of two runs on the same sample set.
 
-- Metric từng mẫu (exact_match, anls) tính bằng src.eval.metrics.evaluate_predictions
-  trên list 1 phần tử (dùng lại logic chuẩn hoá sẵn có).
-- Bảng chéo 2x2 theo exact_match + kiểm định McNemar chính xác (nhị thức, p=0.5).
-- Chênh lệch ANLS trung bình (B - A) kèm CI95 bằng bootstrap bắt cặp.
+- Per-sample metrics (exact_match, anls) are computed with src.eval.metrics.evaluate_predictions
+  on 1-element lists (reusing the existing normalisation logic).
+- 2x2 cross table on exact_match + exact McNemar test (binomial, p=0.5).
+- Mean ANLS difference (B - A) with a paired bootstrap CI95.
 
-Chạy:
+Run:
     python src/eval/compare_runs.py \
         --run_a experiments/<RUN_A> --run_b experiments/<RUN_B> \
         --label_a A --label_b B \
@@ -37,12 +37,12 @@ def load_predictions(run_dir: str) -> List[Dict[str, Any]]:
     with open(os.path.join(run_dir, "predictions.json"), encoding="utf-8") as fh:
         records = json.load(fh)
     if not isinstance(records, list):
-        raise ValueError(f"Kỳ vọng list trong {run_dir}/predictions.json, nhận {type(records).__name__}")
+        raise ValueError(f"Expected a list in {run_dir}/predictions.json, got {type(records).__name__}")
     return records
 
 
 def per_sample_scores(records: List[Dict[str, Any]]) -> List[Dict[str, float]]:
-    """[{exact_match, anls}] cho từng mẫu, theo đúng thứ tự records."""
+    """[{exact_match, anls}] per sample, in exactly the order of records."""
     return [
         evaluate_predictions(
             predictions=[r.get("prediction", "")],
@@ -55,7 +55,7 @@ def per_sample_scores(records: List[Dict[str, Any]]) -> List[Dict[str, float]]:
 
 
 def mcnemar_exact_p(b: int, c: int) -> float:
-    """p-value hai phía của McNemar chính xác: Binomial(n=b+c, p=0.5)."""
+    """Two-sided p-value of the exact McNemar test: Binomial(n=b+c, p=0.5)."""
     n = b + c
     if n == 0:
         return 1.0
@@ -65,7 +65,7 @@ def mcnemar_exact_p(b: int, c: int) -> float:
 
 
 def paired_bootstrap_ci(diffs: List[float], n_boot: int, seed: int) -> Tuple[float, float]:
-    """CI95 (percentile) của trung bình chênh lệch, lấy mẫu lại theo cặp."""
+    """CI95 (percentile) of the mean difference, paired resampling."""
     rng = random.Random(seed)
     n = len(diffs)
     means = sorted(
@@ -80,11 +80,11 @@ def paired_bootstrap_ci(diffs: List[float], n_boot: int, seed: int) -> Tuple[flo
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--run_a", required=True, help="Thư mục run A (chứa predictions.json).")
-    parser.add_argument("--run_b", required=True, help="Thư mục run B (chứa predictions.json).")
-    parser.add_argument("--label_a", default="A", help="Nhãn hiển thị của run A.")
-    parser.add_argument("--label_b", default="B", help="Nhãn hiển thị của run B.")
-    parser.add_argument("--out", required=True, help="Đường dẫn file JSON đầu ra.")
+    parser.add_argument("--run_a", required=True, help="Run A folder (containing predictions.json).")
+    parser.add_argument("--run_b", required=True, help="Run B folder (containing predictions.json).")
+    parser.add_argument("--label_a", default="A", help="Display label of run A.")
+    parser.add_argument("--label_b", default="B", help="Display label of run B.")
+    parser.add_argument("--out", required=True, help="Path to the output JSON file.")
     args = parser.parse_args()
 
     recs_a = load_predictions(args.run_a)
@@ -93,12 +93,12 @@ def main() -> int:
     ids_b = [r["question_id"] for r in recs_b]
     if ids_a != ids_b:
         raise ValueError(
-            f"question_id của 2 run không giống hệt/cùng thứ tự (n_a={len(ids_a)}, n_b={len(ids_b)}, "
-            f"khác tập: {len(set(ids_a) ^ set(ids_b))}) — không so sánh bắt cặp được."
+            f"the question_ids of the 2 runs are not identical/in the same order (n_a={len(ids_a)}, n_b={len(ids_b)}, "
+            f"different: {len(set(ids_a) ^ set(ids_b))}) — paired comparison impossible."
         )
     n = len(ids_a)
     if n == 0:
-        raise ValueError("Không có mẫu nào để so sánh.")
+        raise ValueError("No samples to compare.")
 
     sc_a = per_sample_scores(recs_a)
     sc_b = per_sample_scores(recs_b)
@@ -163,11 +163,11 @@ def main() -> int:
     la, lb = args.label_a, args.label_b
     w = len(la) + 7
     cw = len(lb) + 8
-    print(f"n = {n}   (hàng = {la}, cột = {lb}, theo exact_match)")
-    print(f"{'':<{w}}{lb + ' đúng':>{cw}}{lb + ' sai':>{cw}}")
-    print(f"{la + ' đúng':<{w}}{n_both_correct:>{cw}}{n_only_a:>{cw}}")
+    print(f"n = {n}   (rows = {la}, columns = {lb}, by exact_match)")
+    print(f"{'':<{w}}{lb + ' correct':>{cw}}{lb + ' wrong':>{cw}}")
+    print(f"{la + ' correct':<{w}}{n_both_correct:>{cw}}{n_only_a:>{cw}}")
     print(f"{la + ' sai':<{w}}{n_only_b:>{cw}}{n_both_wrong:>{cw}}")
-    print(f"b (chỉ {la} đúng) = {b}   c (chỉ {lb} đúng) = {c}")
+    print(f"b (only {la} correct) = {b}   c (only {lb} correct) = {c}")
     print(f"McNemar exact p-value = {p_value:.4f}")
     print(f"EM:   {la}={em_a:.4f}  {lb}={em_b:.4f}  diff={em_b - em_a:+.4f}")
     print(f"ANLS: {la}={anls_a:.4f}  {lb}={anls_b:.4f}  diff={anls_diff:+.4f}  "

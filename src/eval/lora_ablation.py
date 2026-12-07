@@ -1,28 +1,28 @@
 """
-lora_ablation.py — Áp LUẬT KẾT LUẬN ghi trước (docs/W10/README.md) cho ablation cấu hình LoRA (H3, H4).
+lora_ablation.py — Applies the pre-registered DECISION RULE (docs/W10/README.md) to the LoRA configuration ablation (H3, H4).
 
-Vấn đề: B3 (QLoRA + OCR) dùng LoRA r = 16 chỉ trên 4 lớp attention (q, k, v, o) của LLM — cấu hình
-chọn từ W04, chưa từng kiểm. Hội đồng sẽ hỏi: "Sao không gắn LoRA vào cả MLP như QLoRA paper khuyên?"
-và "r = 16 đã đủ chưa?". Hai giả thuyết (docs/W02/Hypotheses.md):
-  H3 — LoRA trên TẤT CẢ lớp tuyến tính của LLM tốt hơn attention-only ở CÙNG ngân sách tham số.
-  H4 — Hiệu năng bão hoà ở r ≤ 16; r = 64 không cải thiện quá 1 điểm.
+Problem: B3 (QLoRA + OCR) uses LoRA r = 16 only on the 4 attention layers (q, k, v, o) of the LLM — a configuration
+chosen in W04 and never tested. The committee will ask: "Why not attach LoRA to the MLP as well, as the QLoRA paper recommends?"
+and "Is r = 16 enough?". Two hypotheses (docs/W02/Hypotheses.md):
+  H3 — LoRA on ALL linear layers of the LLM beats attention-only at the SAME parameter budget.
+  H4 — Performance saturates at r ≤ 16; r = 64 does not improve by more than 1 point.
 
-Thiết kế (mọi thứ khác y hệt B3 seed 42 W08: tập con 8.000 câu, OCR VietOCR · v1 · 600 · 0, lr 2e-4,
-1 epoch, batch hiệu dụng 16, bf16, 4-bit NF4, L4, eval test2000 greedy):
-  B3 (mốc) : attention q,k,v,o · r 16 · α 32   ·  7.372.800 tham số
-  A2 (H3)  : q,k,v,o + gate,up,down (chỉ LLM) · r 4 · α 8  ·  7.483.392 tham số (+1,5% — cùng ngân sách)
-  A3 (H4)  : attention q,k,v,o · r 64 · α 128  · 29.491.200 tham số (×4)
-  α = 2r ở mọi run -> hệ số scale α/r = 2 không đổi.
+Design (everything else identical to B3 seed 42 W08: 8,000-question subset, OCR VietOCR · v1 · 600 · 0, lr 2e-4,
+1 epoch, effective batch 16, bf16, 4-bit NF4, L4, greedy eval on test2000):
+  B3 (reference): attention q,k,v,o · r 16 · α 32   ·  7,372,800 parameters
+  A2 (H3)       : q,k,v,o + gate,up,down (LLM only) · r 4 · α 8  ·  7,483,392 parameters (+1.5% — same budget)
+  A3 (H4)       : attention q,k,v,o · r 64 · α 128  · 29,491,200 parameters (×4)
+  α = 2r in every run -> the scale α/r = 2 is constant.
 
-Đầu vào: paired_B3_vs_A2.json và paired_B3_vs_A3.json do compare_runs.py tạo (A = B3, B = biến thể),
-         train_log.json của 3 run (chi phí, số tham số, LoRA audit).
-Đầu ra : bảng + kết luận H3/H4 theo luật + CI95 của ΔEM (bootstrap ghép cặp từ bảng chéo).
+Input:  paired_B3_vs_A2.json and paired_B3_vs_A3.json produced by compare_runs.py (A = B3, B = variant),
+        train_log.json of the 3 runs (cost, parameter count, LoRA audit).
+Output: table + H3/H4 conclusion by the rule + CI95 of ΔEM (paired bootstrap from the cross table).
 
-Chạy:
+Run:
     python -m src.eval.lora_ablation --paired A2=<dir>/paired_B3_vs_A2.json A3=<dir>/paired_B3_vs_A3.json \
         --train_log B3=<run>/train_log.json A2=<run>/train_log.json A3=<run>/train_log.json \
         --out <dir>/lora_ablation_summary.json
-Kiểm thử offline:
+Offline test:
     python -m src.eval.lora_ablation --selftest
 """
 from __future__ import annotations
@@ -33,7 +33,7 @@ import os
 from typing import Any, Dict, List, Optional, Tuple
 
 ALPHA = 0.05
-H4_MARGIN_PTS = 1.0          # H4: "r = 64 không cải thiện > 1 điểm EM"
+H4_MARGIN_PTS = 1.0          # H4: "r = 64 does not improve EM by > 1 point"
 N_BOOT, BOOT_SEED = 10_000, 42
 
 H3_VERDICTS = ("ỦNG HỘ H3: ALL-LINEAR TỐT HƠN ATTENTION-ONLY (cùng ngân sách)",
@@ -47,14 +47,14 @@ H4_VERDICTS = ("BÁC BỎ H4: r = 64 TỐT HƠN r = 16 QUÁ 1 ĐIỂM (chưa bã
 
 def em_diff_ci95(n: int, n_only_a: int, n_only_b: int, n_boot: int = N_BOOT,
                  seed: int = BOOT_SEED) -> Tuple[float, float]:
-    """CI95 (percentile) của ΔEM = EM_B − EM_A, bootstrap ghép cặp.
+    """CI95 (percentile) of ΔEM = EM_B − EM_A, paired bootstrap.
 
-    Chênh lệch từng câu chỉ nhận 3 giá trị: +1 (chỉ B đúng), −1 (chỉ A đúng), 0 (còn lại) -> lấy mẫu lại
-    n câu tương đương rút multinomial trên 3 ô của bảng chéo. Tái lập được (numpy default_rng(seed)).
+    The per-question difference takes only 3 values: +1 (only B correct), −1 (only A correct), 0 (otherwise) -> resampling
+    n questions is equivalent to a multinomial draw over the 3 cells of the contingency table. Reproducible (numpy default_rng(seed)).
     """
     import numpy as np
     if n <= 0:
-        raise ValueError("n phải > 0")
+        raise ValueError("n must be > 0")
     p = np.array([n_only_b, n_only_a, n - n_only_a - n_only_b], dtype=float) / n
     draws = np.random.default_rng(seed).multinomial(n, p, size=n_boot)
     diffs = np.sort((draws[:, 0] - draws[:, 1]) / n)
@@ -81,7 +81,7 @@ def verdict_h4(p: Dict[str, Any], alpha: float = ALPHA, margin_pts: float = H4_M
 
 
 def h4_strength(ci_pts: Tuple[float, float], margin_pts: float = H4_MARGIN_PTS) -> str:
-    """Độ mạnh của "ủng hộ H4": CI95 ΔEM nằm hẳn dưới +1 điểm -> mạnh; còn chạm +1 -> yếu (độ nhạy chưa đủ)."""
+    """Strength of "supports H4": CI95 of ΔEM entirely below +1 point -> strong; still touching +1 -> weak (insufficient sensitivity)."""
     return ("mạnh: cận trên CI95 ΔEM < +1 điểm" if ci_pts[1] < margin_pts else
             "yếu: CI95 ΔEM còn chứa giá trị > +1 điểm (test2000 chưa đủ nhạy để loại trừ)")
 
@@ -99,7 +99,7 @@ def cost_row(label: str, meta: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def check_same_recipe(ref: Dict[str, Any], var: Dict[str, Any], label: str) -> None:
-    """Biến thể chỉ được khác B3 ở mục lora (r, alpha, target_modules). Khác chỗ khác -> dừng."""
+    """A variant may differ from B3 only in the lora section (r, alpha, target_modules). Any other difference -> stop."""
     keys = ("data_file_sha256", "num_samples", "prompting_mode", "max_pixels", "torch_dtype", "seed", "model_id")
     diff = {k: (ref.get(k), var.get(k)) for k in keys if ref.get(k) != var.get(k)}
     for k in ("learning_rate", "epochs", "per_device_batch_size", "gradient_accumulation_steps", "warmup_ratio"):
@@ -113,17 +113,17 @@ def check_same_recipe(ref: Dict[str, Any], var: Dict[str, Any], label: str) -> N
         if ref["lora"].get(k) != var["lora"].get(k):
             diff[f"lora.{k}"] = (ref["lora"].get(k), var["lora"].get(k))
     if diff:
-        raise ValueError(f"{label} khác B3 ngoài cấu hình LoRA -> không phải ablation sạch: {diff}")
+        raise ValueError(f"{label} differs from B3 beyond the LoRA configuration -> not a clean ablation: {diff}")
 
 
 def summarize(paired: Dict[str, Dict[str, Any]], metas: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     for lab in ("A2", "A3"):
         if lab not in paired:
-            raise ValueError(f"Thiếu paired {lab}")
+            raise ValueError(f"Missing paired {lab}")
         if lab in metas and "B3" in metas:
             check_same_recipe(metas["B3"], metas[lab], lab)
     if paired["A2"]["n"] != paired["A3"]["n"] or abs(paired["A2"]["em_a"] - paired["A3"]["em_a"]) > 1e-12:
-        raise ValueError("Hai so sánh không cùng mốc B3 / cùng tập câu hỏi")
+        raise ValueError("The two comparisons do not share the same B3 reference / question set")
     rows, out = [], {}
     for lab, fn in (("A2", verdict_h3), ("A3", verdict_h4)):
         p = paired[lab]
@@ -153,17 +153,17 @@ def _selftest() -> None:
     assert verdict_h3({**base, "em_b": 0.50, "p_value": 0.2}) == H3_VERDICTS[2]
     assert verdict_h3({**base, "em_b": 0.48, "p_value": 0.06}) == H3_VERDICTS[2]
     # H4
-    assert verdict_h4({**base, "em_b": 0.5125, "p_value": 1e-3}) == H4_VERDICTS[0]    # +2 điểm
+    assert verdict_h4({**base, "em_b": 0.5125, "p_value": 1e-3}) == H4_VERDICTS[0]    # +2 points
     assert verdict_h4({**base, "em_b": 0.4990, "p_value": 0.3}) == H4_VERDICTS[1]
     assert verdict_h4({**base, "em_b": 0.4700, "p_value": 1e-3}) == H4_VERDICTS[2]
-    assert verdict_h4({**base, "em_b": 0.5005, "p_value": 0.04}) == H4_VERDICTS[3]    # +0,8 điểm
-    # CI95 ΔEM: không có câu lật -> [0, 0]; đối xứng quanh ΔEM thật; tái lập
+    assert verdict_h4({**base, "em_b": 0.5005, "p_value": 0.04}) == H4_VERDICTS[3]    # +0.8 points
+    # CI95 of ΔEM: no flipped questions -> [0, 0]; symmetric around the true ΔEM; reproducible
     assert em_diff_ci95(2000, 0, 0) == (0.0, 0.0)
-    lo, hi = em_diff_ci95(2000, 81, 155)                     # W08 B2-sub -> B3: ΔEM thật +3,70 điểm
+    lo, hi = em_diff_ci95(2000, 81, 155)                     # W08 B2-sub -> B3: true ΔEM +3.70 points
     assert lo < 0.037 < hi and 0.02 < lo and hi < 0.055, (lo, hi)
     assert em_diff_ci95(2000, 81, 155) == (lo, hi)
     assert "mạnh" in h4_strength((-1.5, 0.8)) and "yếu" in h4_strength((-0.9, 1.6))
-    # Kiểm "chỉ khác LoRA"
+    # Check "differs only by LoRA"
     meta = {"data_file_sha256": "x", "num_samples": 8000, "prompting_mode": "ocr", "max_pixels": 401408,
             "torch_dtype": "bfloat16", "seed": 42, "model_id": "m",
             "training": {"learning_rate": 2e-4, "epochs": 1.0, "per_device_batch_size": 2,
@@ -175,17 +175,17 @@ def _selftest() -> None:
                 {**meta, "ocr": {**meta["ocr"], "template": "v2"}}, {**meta, "lora": {**meta["lora"], "lora_dropout": 0.1}}]:
         try:
             check_same_recipe(meta, bad, "X")
-            raise AssertionError(f"không chặn {bad}")
+            raise AssertionError(f"{bad} not blocked")
         except ValueError:
             pass
-    # summarize: cùng mốc B3
+    # summarize: same B3 reference
     pa2 = {**base, "em_b": 0.50, "p_value": 0.2, "n_only_a": 100, "n_only_b": 115}
     pa3 = {**base, "em_b": 0.49, "p_value": 0.8, "n_only_a": 90, "n_only_b": 85}
     s = summarize({"A2": pa2, "A3": pa3}, {})
     assert s["verdict_H3"] == H3_VERDICTS[2] and s["verdict_H4"] == H4_VERDICTS[1] and s["H4_strength"]
     try:
         summarize({"A2": pa2, "A3": {**pa3, "em_a": 0.4555}}, {})
-        raise AssertionError("không chặn khác mốc B3")
+        raise AssertionError("different B3 reference not blocked")
     except ValueError:
         pass
     print("lora ablation rules OK")
@@ -197,13 +197,13 @@ def _parse_kv(items: List[str]) -> Dict[str, str]:
     for it in items or []:
         k, _, v = it.partition("=")
         if not v:
-            raise ValueError(f"Cần dạng NHÃN=đường_dẫn, nhận {it!r}")
+            raise ValueError(f"Expected the form LABEL=path, got {it!r}")
         out[k] = v
     return out
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Kết luận ablation LoRA (H3, H4) theo luật ghi trước.")
+    ap = argparse.ArgumentParser(description="LoRA ablation conclusion (H3, H4) under the pre-registered rule.")
     ap.add_argument("--paired", nargs="+", help="A2=paired_B3_vs_A2.json A3=paired_B3_vs_A3.json")
     ap.add_argument("--train_log", nargs="*", default=[], help="B3=... A2=... A3=... (train_log.json)")
     ap.add_argument("--out", default=None)
@@ -227,7 +227,7 @@ def main() -> None:
         print(r)
     for c in s["costs"]:
         print(c)
-    print(f"➜ H3 (A2 all-linear r4 vs B3 attention r16, cùng ngân sách): {s['verdict_H3']}")
+    print(f"➜ H3 (A2 all-linear r4 vs B3 attention r16, same budget): {s['verdict_H3']}")
     print(f"➜ H4 (A3 attention r64 vs B3 r16): {s['verdict_H4']}" + (f" — {s['H4_strength']}" if s["H4_strength"] else ""))
     if a.out:
         os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)

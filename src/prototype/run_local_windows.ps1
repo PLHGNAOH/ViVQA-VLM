@@ -1,15 +1,16 @@
 ﻿# =============================================================================
-# run_local_windows.ps1 — chạy prototype Gradio trên laptop Windows (RTX 4 GB)
+# run_local_windows.ps1 — runs the Gradio prototype on a Windows laptop (RTX 4 GB)
 #
-# Mục đích: demo bảo vệ — Qwen2.5-VL-3B 4-bit + adapter SH trên GPU, OCR trên CPU
-#           (giữ nguyên prompt / tham số sinh / min-max pixels / engine OCR như eval).
+# Purpose: defense demo — Qwen2.5-VL-3B 4-bit + SH adapter on the GPU, OCR on the CPU
+#          (same prompt / generation parameters / min-max pixels / OCR engine as in eval).
 #
-# Cách dùng nhanh (từ gốc repo):
-#   .\demo              → offline, song song OCR+model, tự mở trình duyệt
-#   .\demo safe         → offline + -SequentialStart (chậm ~20 s, ít tranh RAM)
-#   .\demo share        → tạo link *.gradio.live
+# Quick usage (from the repository root):
+#   .\demo              → offline, parallel OCR+model startup, opens the browser automatically
+#   .\demo safe         → offline + -SequentialStart (~20 s slower, less RAM contention)
+#   .\demo share        → creates a *.gradio.live link
+#   .\demo nhom         -> offline, Final Model only, no selector = -NoCompare
 #
-# Lệnh chạy (từ bất kỳ thư mục nào):
+# Commands (from any folder):
 #   powershell -ExecutionPolicy Bypass -File src\prototype\run_local_windows.ps1
 #   powershell -ExecutionPolicy Bypass -File src\prototype\run_local_windows.ps1 -Share
 #   powershell -ExecutionPolicy Bypass -File src\prototype\run_local_windows.ps1 -Offline
@@ -19,10 +20,12 @@
 #   powershell -ExecutionPolicy Bypass -File src\prototype\run_local_windows.ps1 -Dark
 #   powershell -ExecutionPolicy Bypass -File src\prototype\run_local_windows.ps1 -SequentialStart
 #   powershell -ExecutionPolicy Bypass -File src\prototype\run_local_windows.ps1 -Offline -Examples
+#   powershell -ExecutionPolicy Bypass -File src\prototype\run_local_windows.ps1 -Offline -NoCompare
+#     -NoCompare passes --no_model_selector (Final Model only)
 #
-# Khởi động: OCR worker song song với nạp Qwen (mặc định). -SequentialStart = .\demo safe.
-# Bảng Ví dụ tắt mặc định; bật lại: -Offline -Examples.
-# Hôm bảo vệ dùng -Offline (hoặc .\demo), mở http://127.0.0.1:7860/?__theme=light
+# Startup: the OCR worker starts in parallel with loading Qwen (default). -SequentialStart = .\demo safe.
+# The Examples table is off by default; turn it back on with: -Offline -Examples.
+# On defense day use -Offline (or .\demo) and open http://127.0.0.1:7860/?__theme=light
 # =============================================================================
 
 [CmdletBinding()]
@@ -34,6 +37,7 @@ param(
     [switch]$Dark,
     [switch]$SequentialStart,
     [switch]$Examples,
+    [switch]$NoCompare,
     [int]$Port = 7860,
     [int]$OcrThreads = 12
 )
@@ -49,7 +53,7 @@ $ExamplesJson = "D:\vivqa_models\measure_2026-11-13\examples_local.json"
 
 $Activate = Join-Path $EnvDir "Scripts\Activate.ps1"
 if (-not (Test-Path $Activate)) {
-    throw "Không thấy venv: $EnvDir — tạo lại theo README mục Windows (RTX 4 GB)."
+    throw "venv not found: $EnvDir — recreate it as described in the README, Windows (RTX 4 GB) section."
 }
 . $Activate
 
@@ -59,9 +63,9 @@ $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
 $env:HF_HUB_DISABLE_SYMLINKS_WARNING = "1"
 
-# Paddle mặc định gán OMP_NUM_THREADS=1 khi import nếu biến chưa có → OCR CPU chậm.
-# Đặt trước khi spawn app/ocr_worker (tiến trình con thừa kế env). Không bật mkldnn.
-if ($OcrThreads -lt 1) { throw "-OcrThreads phải >= 1" }
+# By default Paddle sets OMP_NUM_THREADS=1 on import if the variable is unset → slow CPU OCR.
+# Set it before spawning app/ocr_worker (child processes inherit the environment). mkldnn stays off.
+if ($OcrThreads -lt 1) { throw "-OcrThreads must be >= 1" }
 $env:OMP_NUM_THREADS = "$OcrThreads"
 $env:MKL_NUM_THREADS = "$OcrThreads"
 Write-Host "OCR CPU threads: OMP_NUM_THREADS=$OcrThreads MKL_NUM_THREADS=$OcrThreads"
@@ -85,23 +89,26 @@ if ($Mock) {
 }
 if ($SequentialStart) {
     $pyArgs += "--sequential-start"
-    Write-Host "STARTUP=sequential (OCR ready rồi mới nạp Qwen)"
+    Write-Host "STARTUP=sequential (OCR ready first, then Qwen is loaded)"
 } else {
-    Write-Host "STARTUP=parallel (OCR worker song song nạp Qwen)"
+    Write-Host "STARTUP=parallel (OCR worker starts in parallel with loading Qwen)"
 }
 if ($Share) {
     $pyArgs += "--share"
 }
-# Bảng Ví dụ tắt mặc định; chỉ truyền --examples_json khi -Examples
+# The Examples table is off by default; --examples_json is passed only with -Examples
 if ($Examples -and (-not $Mock) -and (Test-Path $ExamplesJson)) {
     $pyArgs += @("--examples_json", $ExamplesJson)
     Write-Host "EXAMPLES=on ($ExamplesJson)"
 } else {
-    Write-Host "EXAMPLES=off (bật lại: -Examples)"
+    Write-Host "EXAMPLES=off (turn on with: -Examples)"
+}
+if ($NoCompare) {
+    $pyArgs += "--no_model_selector"
 }
 
 Write-Host "python $($pyArgs -join ' ')"
-Write-Host "Đang nạp model. Trình duyệt sẽ tự mở khi sẵn sàng; hoặc chờ dòng 'Running on local URL' rồi mở http://127.0.0.1:$Port (nền sáng; muốn nền tối: thêm -Dark). Tắt: Ctrl+C."
+Write-Host "Loading the model. The browser opens automatically when ready; or wait for the line 'Running on local URL' and open http://127.0.0.1:$Port (light theme; for the dark theme add -Dark). Stop: Ctrl+C."
 $browserJob = $null
 $exitCode = 1
 if (-not $NoBrowser -and -not $Mock) {
@@ -119,13 +126,13 @@ if (-not $NoBrowser -and -not $Mock) {
                 $r = Invoke-WebRequest -Uri $poll -UseBasicParsing -TimeoutSec 2
                 if ($r.StatusCode -eq 200) {
                     Start-Process $open
-                    Write-Output "Đã mở trình duyệt: $open"
+                    Write-Output "Browser opened: $open"
                     return
                 }
             } catch {}
             Start-Sleep -Seconds 3
         }
-        Write-Output "Hết 300 s chưa mở được trình duyệt ($open)"
+        Write-Output "Could not open the browser within 300 s ($open)"
     } -ArgumentList $pollUrl, $openUrl
 }
 

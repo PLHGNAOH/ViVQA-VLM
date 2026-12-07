@@ -200,8 +200,7 @@ Nhóm làm theo chu kỳ tuần. Mỗi tuần làm việc đi qua năm bước:
 \end{enumerate}
 
 Tuần làm việc W01--W15 được đánh số theo nội dung trong khung của đề cương, không
-theo lịch. Nhóm làm nhanh hơn lịch: ngày 02/11/2026 (tuần thực 9), nhóm đã sang
-W15. Tuần thực tính từ thứ Hai 07/09/2026 là tuần 1. Bảng~\ref{tab:pm-weeks} đối
+theo lịch. Tuần thực tính từ thứ Hai 07/09/2026 là tuần 1. Bảng~\ref{tab:pm-weeks} đối
 chiếu hai cách đếm.
 
 \begin{table}[htbp]
@@ -242,15 +241,25 @@ dẫn, và 50\% bảo vệ. Bảy báo cáo này tương ứng với các chươ
 \small
 \begin{tabular}{p{0.18\textwidth}p{0.22\textwidth}p{0.34\textwidth}p{0.15\textwidth}}
 \toprule
-\textbf{Mốc} & \textbf{Thời gian} & \textbf{Nội dung} & \textbf{Trạng thái} \\
+\textbf{Mốc} & \textbf{Thời gian} & \textbf{Nội dung} & \textbf{Kết quả} \\
 \midrule
-Review~1 & 24/09/2026 (tuần thực 3) & Bài toán, khoảng trống, câu hỏi nghiên cứu, kế hoạch; hai giảng viên không phải GVHD nhận xét & Đã qua, 10 góp ý \\
-Review~2 & 29/10/2026 (tuần thực 8) & Baseline đã tái lập, phương pháp, kết quả sơ bộ & Đã qua \\
-Hội đồng cấp Khoa/Bộ môn & 30/11--06/12/2026 (tuần thực 13) & Ba thành viên, 60 phút mỗi nhóm & Chưa diễn ra \\
-Hội đồng cấp trường & 19--21/12/2026 (dự kiến, theo Phòng Khảo thí) & Năm thành viên & Chưa diễn ra \\
+Review~1 & 24/09/2026 (tuần thực 3) & Bài toán, khoảng trống, câu hỏi nghiên cứu, kế hoạch; hai giảng viên không phải GVHD nhận xét & 10 góp ý \\
+Review~2 & 29/10/2026 (tuần thực 8) & Baseline đã tái lập, phương pháp, kết quả sơ bộ & Các góp ý đã được xử lý trong khóa luận \\
+Hội đồng cấp Khoa/Bộ môn & 30/11/2026 (tuần thực 13) & Toàn bộ hệ thống và kết quả; ba thành viên & Được bảo vệ lần 1, kèm 3 yêu cầu \\
+Hội đồng cấp trường & 19/12/2026, Hall B, Campus CNC & Bảo vệ chính thức; năm thành viên & --- \\
 \bottomrule
 \end{tabular}
 \end{table}
+
+Hội đồng cấp Khoa/Bộ môn yêu cầu nhóm (1) bổ sung các mô hình đối chứng, (2) nâng cao độ tin
+cậy của câu trả lời và (3) kiểm chứng khả năng triển khai trong môi trường thực tế. Khóa luận
+đáp ứng như sau. (1) Bảng~\ref{tab:res-compare} tập hợp mọi mô hình đối chứng chạy cùng một
+giao thức, và prototype cho phép hỏi cùng một câu với mô hình gốc (Zero-shot) và mô hình cuối
+cùng (Mục~\ref{sec:met-proto}). (2) Mỗi câu trả lời đi kèm mức tin cậy (Cao, Trung bình hoặc
+Thấp; EM giảm dần từ Cao xuống Thấp, luật R-CONF), các dòng OCR làm bằng chứng và cảnh báo khi mức tin cậy thấp
+(Mục~\ref{sec:met-proto}). (3) Prototype chạy offline trên laptop có GPU 4~GB và cho cùng câu
+trả lời như bản chạy trên cloud với 20 ảnh do nhóm tự chụp (Mục~\ref{sec:sd-deploy}); một đợt
+thử thực tế lớn hơn được nêu ở hướng phát triển (Mục~\ref{sec:con-future}).
 
 \subsection{Quản lý rủi ro}
 \label{sec:pm-risk}
@@ -419,26 +428,26 @@ cá nhân, GitHub, Colab và Google Drive. Sổ thuật ngữ song ngữ
 \label{sec:pm-deliverables}
 
 Bảng~\ref{tab:pm-deliverables} liệt kê sản phẩm theo yêu cầu của đề cương, gồm cả gói
-tái lập. Trạng thái tính đến ngày 27/11/2026.
+tái lập, và nơi lưu từng sản phẩm.
 
 \begin{table}[htbp]
 \caption{Sản phẩm bàn giao}
 \label{tab:pm-deliverables}
 \centering
 \small
-\begin{tabular}{p{0.38\textwidth}p{0.36\textwidth}p{0.16\textwidth}}
+\begin{tabular}{p{0.45\textwidth}p{0.47\textwidth}}
 \toprule
-\textbf{Sản phẩm} & \textbf{Vị trí} & \textbf{Trạng thái} \\
+\textbf{Sản phẩm} & \textbf{Vị trí} \\
 \midrule
-Mã nguồn: 49 module Python (dữ liệu, huấn luyện, đánh giá, prototype) & \path{src/} trên GitHub (PLHGNAOH/ViVQA-VLM) & Hoàn thành \\
-30 notebook Colab & \path{notebooks/} & Hoàn thành \\
-Log 142 lần chạy & \path{experiments/} & Hoàn thành \\
-Adapter QLoRA của các mô hình chính thức & Google Drive; mã băm trong \path{configs/official_models.json} & Hoàn thành \\
-Gói tái lập: hướng dẫn, phiên bản thư viện, script suy luận & \path{docs/REPRODUCE.md}, \path{requirements-colab.txt}, \path{src/prototype/infer.py} & Hoàn thành \\
-Prototype web và video demo (10 phút 28 giây) & \path{src/prototype/}, Google Drive & Hoàn thành \\
-Báo cáo tuần W01--W15 & \path{docs/W01/} đến \path{docs/W15/} & Hoàn thành \\
-Slide Review~1, Review~2 và slide bảo vệ (tiếng Anh, tiếng Việt) & \path{docs/W03/}, \path{docs/04_slides/} & Hoàn thành \\
-Khóa luận (bản tiếng Anh và tiếng Việt) & \path{docs/03_report/overleaf/} (mã nguồn LaTeX và PDF) & Hoàn thành \\
+Mã nguồn: 50 module Python (dữ liệu, huấn luyện, đánh giá, prototype) & \path{src/} trên GitHub (PLHGNAOH/ViVQA-VLM) \\
+30 notebook Colab & \path{notebooks/} \\
+Log 142 lần chạy & \path{experiments/} \\
+Adapter QLoRA của các mô hình chính thức & Google Drive; mã băm trong \path{configs/official_models.json} \\
+Gói tái lập: hướng dẫn, phiên bản thư viện, script suy luận & \path{docs/REPRODUCE.md}, \path{requirements-colab.txt}, \path{src/prototype/infer.py} \\
+Prototype web và video demo (10 phút 28 giây) & \path{src/prototype/}, Google Drive \\
+Báo cáo tuần W01--W15 & \path{docs/W01/} đến \path{docs/W15/} \\
+Slide Review~1 và Review~2 (tiếng Anh, tiếng Việt); slide bảo vệ (tiếng Anh) & \path{docs/W03/} (Review~1), \path{docs/W07/} (Review~2), bộ nộp EduNext (bảo vệ) \\
+Khóa luận (bản tiếng Anh và tiếng Việt) & \path{docs/03_report/overleaf/} (mã nguồn LaTeX và PDF) \\
 \bottomrule
 \end{tabular}
 \end{table}

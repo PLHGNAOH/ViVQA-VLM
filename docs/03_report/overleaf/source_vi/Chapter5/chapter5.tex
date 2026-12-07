@@ -166,7 +166,7 @@ thư viện chính và vai trò của chúng; phiên bản cụ thể được g
 \end{table}
 
 \paragraph{Tổ chức mã nguồn.} Bảng~\ref{tab:sd-code} đối chiếu các thư mục trong repo với các
-phần của hệ thống. Repo gồm 49 module Python, 30 notebook Colab và log của 142 lần chạy.
+phần của hệ thống. Repo gồm 50 module Python, 30 notebook Colab và log của 142 lần chạy.
 
 \begin{table}[htbp]
 \caption{Tổ chức mã nguồn}
@@ -203,11 +203,13 @@ và đánh giá từ chối chạy tiếp một lần chạy có cấu hình kh�
 \label{sec:met-proto}
 
 Hình~\ref{fig:sd-ui} trình bày giao diện. Cột trái gồm ảnh (tải từ file hoặc dán từ
-clipboard), ô câu hỏi và hai nút ``Trả lời'' và ``Xoá''. Cột phải hiện câu trả lời kèm mức
-tin cậy và chế độ câu hỏi, một dòng cho biết câu trả lời có khớp với dòng chữ OCR nào không,
-và ba khung thu gọn được: bằng chứng OCR (ảnh có khung chữ đánh số theo thứ tự đọc, dòng khớp
-câu trả lời tô xanh, và danh sách các dòng), chi tiết kỹ thuật (chế độ, thời gian, kích thước
-ảnh, cấu hình OCR và prompt gửi cho mô hình) và phần giải thích mức tin cậy. Dòng lưu ý ở
+clipboard), ô câu hỏi, bộ chọn mô hình với hai lựa chọn ``Zero-shot'' và ``Final Model'', và
+hai nút ``Trả lời'' và ``Xoá''. Bộ chọn cho phép hỏi cùng một câu trên cùng một ảnh, trước với
+mô hình gốc (Zero-shot: tắt adapter, dùng prompt của B1, không nạp thêm mô hình thứ hai), sau
+đó với mô hình cuối cùng (SH), để so sánh từng câu trả lời một. Cột phải hiện câu trả lời kèm
+mức tin cậy và chế độ câu hỏi, một dòng cho biết câu trả lời có khớp với dòng chữ OCR nào
+không, và một khung thu gọn được chứa bằng chứng OCR (ảnh có khung chữ đánh số theo thứ tự
+đọc, dòng khớp câu trả lời tô xanh, và danh sách các dòng). Dòng lưu ý ở
 cuối trang nêu rõ đây là prototype nghiên cứu, có thể trả lời sai hoặc bịa nội dung, không
 dùng cho quyết định quan trọng, và không giữ lại ảnh hay câu hỏi của người dùng.
 

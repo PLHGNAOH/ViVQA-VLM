@@ -1,14 +1,14 @@
 """
-realphotos_local.py — chạy đúng đường demo local (prepare_image → Backend.ask) trên ảnh thật.
+realphotos_local.py — runs exactly the local demo path (prepare_image → Backend.ask) on real photos.
 
-Không đổi pipeline / max_pixels / prompt / decoding / OCR / τ*. Chỉ đo EM + latency và
-(tuỳ chọn) chọn bộ demo lên Desktop.
+The pipeline / max_pixels / prompt / decoding / OCR / τ* are not changed. It only measures EM + latency and
+(optionally) assembles the demo set on the Desktop.
 
-Ví dụ:
-  # selftest (không GPU):
+Examples:
+  # selftest (no GPU):
   python -m src.eval.realphotos_local --selftest
 
-  # chạy W13 (+ W15 nếu có), ghi summary, dựng demo:
+  # run W13 (+ W15 if present), write the summary, build the demo:
   set OMP_NUM_THREADS=12
   set MKL_NUM_THREADS=12
   python -m src.eval.realphotos_local ^
@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-# Paddle gán OMP=1 lúc import nếu chưa có — đặt TRƯỚC mọi import paddle/OCR.
+# Paddle sets OMP=1 at import time if unset — set it BEFORE any paddle/OCR import.
 os.environ.setdefault("OMP_NUM_THREADS", "12")
 os.environ.setdefault("MKL_NUM_THREADS", "12")
 
@@ -41,7 +41,7 @@ DEFAULT_CONFIG = REPO_ROOT / "configs" / "qwen_lora.yaml"
 DEFAULT_OUT = REPO_ROOT / "experiments" / "W15_REAL_local_sh"
 COLAB_W14 = REPO_ROOT / "experiments" / "W14_REAL_sh_realphotos_v2_bf16_L4" / "realphotos_summary.json"
 
-# Nhãn loại câu (dùng chọn main + ghi chú lỗi) — theo CSV W13 đã biết.
+# Question-type labels (used to pick the main example + annotate errors) — from the known W13 CSV.
 TAG_BY_IMAGE: Dict[str, str] = {
     "xe_buyt_nha_khoa.jpg": "doc_chu_thuong_hieu",
     "bang_huong_dan_y_te.jpg": "doc_chu_nhieu_dau",
@@ -79,10 +79,10 @@ def load_csv(csv_path: Path, image_dir: Path) -> List[Dict[str, Any]]:
             q = (row.get("cau_hoi") or "").strip()
             ans = _split_answers(row.get("dap_an") or "")
             if not img or not q or not ans:
-                raise ValueError(f"{csv_path}: dòng {i} thiếu anh/cau_hoi/dap_an")
+                raise ValueError(f"{csv_path}: row {i} is missing anh/cau_hoi/dap_an")
             path = image_dir / img
             if not path.is_file():
-                raise FileNotFoundError(f"không thấy ảnh {path}")
+                raise FileNotFoundError(f"image {path} not found")
             rows.append({
                 "qid": f"{image_dir.name}_{i:03d}",
                 "image": img,
@@ -230,7 +230,7 @@ def compare_colab(local_w13: List[Dict[str, Any]], colab_path: Path) -> Dict[str
 
 
 def classify_error(rec: Dict[str, Any]) -> str:
-    """Loại lỗi ngắn cho gioi_han (chỉ khi EM=0)."""
+    """Short error type for gioi_han (only when EM=0)."""
     if float(rec.get("em") or 0) >= 1.0:
         return ""
     tag = rec.get("tag") or ""
@@ -246,7 +246,7 @@ def classify_error(rec: Dict[str, Any]) -> str:
         if tag.startswith("doc_chu") or tag.startswith("so_"):
             return "OCR đọc sai" if not any(g.replace(" ", "") in ocr.replace(" ", "") for g in golds) else "chữ gây nhiễu"
     if tag.startswith("doc_chu") or tag.startswith("so_"):
-        # gold fragment missing from OCR → thiếu chữ / OCR sai
+        # gold fragment missing from OCR → missing text / OCR error
         joined = ocr.replace(" ", "")
         if not any(g.replace(" ", "")[:4] in joined for g in golds if len(g) >= 3):
             return "thiếu chữ"
@@ -255,10 +255,10 @@ def classify_error(rec: Dict[str, Any]) -> str:
 
 
 def _pick_main(correct: List[Dict[str, Any]], k_min: int = 6, k_max: int = 8) -> List[Dict[str, Any]]:
-    """Chọn 6–8 ảnh đúng, phủ đủ loại; ưu tiên Cao/Trung bình và câu không-đọc-chữ ít chữ lạ."""
+    """Pick 6–8 correctly answered images covering all types; prefer Cao/Trung bình (High/Medium) and non-text questions with few unusual words."""
     def score(r: Dict[str, Any]) -> Tuple[int, int, float]:
         lvl = {"Cao": 2, "Trung bình": 1, "Thấp": 0}.get(str(r.get("level")), 0)
-        # ưu tiên ảnh nhóm tự chụp: hầu hết W13; phạt nhẹ ảnh mèo khung nếu có chữ nhiễu nhiều
+        # prefer photos taken by the team: mostly W13; small penalty for framed cat photos with a lot of noisy text
         n_ocr = int(r.get("n_ocr_lines") or 0)
         no_read = 1 if r.get("tag") in ("vat_the", "vat_the_mau_sac", "dem_so_nho", "yesno_khong_co_vat") else 0
         clean = 1 if (no_read and n_ocr <= 2) else 0
@@ -311,7 +311,7 @@ def _pick_main(correct: List[Dict[str, Any]], k_min: int = 6, k_max: int = 8) ->
     def n_doc() -> int:
         return sum(1 for r in chosen if str(r.get("tag", "")).startswith("doc_chu"))
 
-    # Bắt buộc phủ loại
+    # Type coverage is mandatory
     take(buckets["doc_chu_dau"], 1)
     take(buckets["doc_chu"], 2)
     if n_doc() < 3:
@@ -620,14 +620,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--colab_summary", type=Path, default=COLAB_W14)
     ap.add_argument("--build-demo", action="store_true")
     ap.add_argument("--demo_dir", type=Path, default=None,
-                    help="mặc định: Desktop\\demo_images")
+                    help="default: Desktop\\demo_images")
     ap.add_argument("--sets", nargs="*", default=None,
-                    help="danh sách tập con dưới --photos_root (mặc định: w13 w15)")
+                    help="list of subsets under --photos_root (default: w13 w15)")
     ap.add_argument("--set", dest="set_one", default=None,
-                    help="một tập duy nhất, vd --set w15 (ưu tiên hơn --sets). "
-                         "Ảnh/CSV: G:\\My Drive\\ViVQA-VLM\\data\\real_photos_w15\\ "
-                         "→ copy vào <photos_root>\\w15\\ trước khi chạy.")
-    ap.add_argument("--mock", action="store_true", help="backend giả (không GPU)")
+                    help="a single subset, e.g. --set w15 (takes precedence over --sets). "
+                         "Images/CSV: G:\\My Drive\\ViVQA-VLM\\data\\real_photos_w15\\ "
+                         "→ copy into <photos_root>\\w15\\ before running.")
+    ap.add_argument("--mock", action="store_true", help="fake backend (no GPU)")
     a = ap.parse_args(list(argv) if argv is not None else None)
 
     if a.selftest:
@@ -649,10 +649,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             continue
         rows = load_csv(csv_path, d)
         all_rows.append((s, rows))
-        print(f"LOAD {s}: {len(rows)} câu", flush=True)
+        print(f"LOAD {s}: {len(rows)} questions", flush=True)
 
     if not all_rows:
-        raise SystemExit("Không có tập nào để chạy")
+        raise SystemExit("No sets to run")
 
     from src.prototype.app import MockBackend, load_ocr_selection, load_ui_settings, make_real_backend, prepare_image
 
@@ -672,7 +672,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     tmp = tempfile.mkdtemp(prefix="vivqa_realphotos_")
     records: List[Dict[str, Any]] = []
     try:
-        # warm-up 1 câu
+        # 1-question warm-up
         warm_img = all_rows[0][1][0]["image_path"]
         used, _ = prepare_image(warm_img, tmp)
         _ = backend.ask(used, all_rows[0][1][0]["question"])
@@ -698,7 +698,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if a.build_demo:
         demo_dir = a.demo_dir
         if demo_dir is None:
-            # Desktop thật của Windows
+            # The real Windows Desktop
             try:
                 import subprocess
                 desk = subprocess.check_output(

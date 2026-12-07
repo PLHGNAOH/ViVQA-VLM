@@ -1,16 +1,16 @@
 """
-repro_manifest.py — Biên bản các model chính thức của khoá luận (W14, bước 5, gói tái lập).
+repro_manifest.py — Record of the thesis's official models (W14, step 5, reproducibility package).
 
-Vấn đề: số liệu nằm rải ở ~80 thư mục experiments/, adapter nằm trên Drive. Gói tái lập cần MỘT chỗ ghi:
-model nào là chính thức, adapter nào (sha256), notebook nào tạo ra, run eval nào cho ra con số trong báo cáo,
-và thư viện nào đã dùng. Script này ĐỌC log đã có (không tính lại gì) rồi ghi configs/official_models.json.
+Problem: the numbers are spread over ~80 experiments/ folders and the adapters live on Drive. The reproducibility package needs ONE place stating:
+which models are official, which adapter (sha256), which notebook produced it, which eval run gives the number in the report,
+and which libraries were used. This script READS the existing logs (recomputes nothing) and writes configs/official_models.json.
 
-  --build              đọc experiments/ -> configs/official_models.json (+ bảng Markdown docs/W14/official_models.md)
-  --check_adapters D   kiểm từng adapter trên Drive (D = thư mục gốc ViVQA-VLM trên Drive, vd G:\\My Drive\\ViVQA-VLM):
-                       đủ file + sha256 trọng số + sha256 config trùng biên bản
+  --build              read experiments/ -> configs/official_models.json (+ Markdown table docs/W14/official_models.md)
+  --check_adapters D   check each adapter on Drive (D = the ViVQA-VLM root folder on Drive, e.g. G:\\My Drive\\ViVQA-VLM):
+                       all files present + weight sha256 + config sha256 match the record
   --selftest
 
-Chạy:  python -m src.eval.repro_manifest --build
+Run:   python -m src.eval.repro_manifest --build
        python -m src.eval.repro_manifest --check_adapters "G:\\My Drive\\ViVQA-VLM"
 """
 from __future__ import annotations
@@ -26,32 +26,32 @@ OUT_JSON = os.path.join("configs", "official_models.json")
 OUT_MD = os.path.join("docs", "W14", "official_models.md")
 FORMAT = "vivqa-vlm/official-models/v1"
 
-# id, vai trò, nhãn, train run (None = zero-shot), epoch adapter, notebook tạo ra, eval runs {tập: run}
+# id, role, label, train run (None = zero-shot), adapter epoch, producing notebook, eval runs {set: run}
 OFFICIAL: List[Dict[str, Any]] = [
-    {"id": "r0", "role": "tái lập baseline", "label": "R0 — Qwen2.5-VL-3B zero-shot trên TextVQA val (so số công bố 79,3)",
+    {"id": "r0", "role": "baseline reproduction", "label": "R0 — Qwen2.5-VL-3B zero-shot on TextVQA val (vs the published 79.3)",
      "train_run": None, "epoch": None, "notebooks": ["06_r0_textvqa_repro_qwen25vl.ipynb"],
      "evals": {"textvqa_val": "W07_R0_textvqa_val_qwen25vl3b_paper_bf16_L4"}},
     {"id": "b1", "role": "baseline", "label": "B1 — zero-shot Qwen2.5-VL-3B-Instruct (4-bit NF4)",
      "train_run": None, "epoch": None, "notebooks": ["02_run_baseline_qwen25vl.ipynb", "08_fulltest_vitextvqa_b1_b2.ipynb"],
      "evals": {"vivqa_test": "W07_B1_zeroshot_qwen25vl_vivqa_test_bf16_L4_seed42",
                "vitextvqa_testfull": "W07_B1_zeroshot_qwen25vl_vitextvqa_testfull_bf16_L4_seed42"}},
-    {"id": "b2_vitextvqa", "role": "bước thích nghi", "label": "B2 — QLoRA r16, ViTextVQA train đầy đủ, 1 epoch, không OCR",
+    {"id": "b2_vitextvqa", "role": "adaptation step", "label": "B2 — QLoRA r16, full ViTextVQA train, 1 epoch, no OCR",
      "train_run": "W07_B2_qlora_r16_qwen25vl_vitextvqa_ep1_bf16_L4_seed42", "epoch": "epoch_1",
      "notebooks": ["04_qlora_qwen25vl.ipynb", "08_fulltest_vitextvqa_b1_b2.ipynb"],
      "evals": {"vitextvqa_testfull": "W07_B2_eval_qlora_r16_ep1_vitextvqa_testfull_bf16_L4_seed42"}},
-    {"id": "c3_vivqa", "role": "chính thức ViVQA", "label": "C3 — QLoRA r16, ViVQA train, lịch 2 epoch, adapter sau epoch 2",
+    {"id": "c3_vivqa", "role": "official ViVQA model", "label": "C3 — QLoRA r16, ViVQA train, 2-epoch schedule, adapter after epoch 2",
      "train_run": "W09_B2_qlora_r16_qwen25vl_vivqa_ep2_bf16_L4_seed42", "epoch": "epoch_2",
      "notebooks": ["16_qlora_vivqa_2epoch_select_qwen25vl.ipynb"],
      "evals": {"vivqa_test": "W09_C3_eval_qlora_r16_vivqa_test_bf16_L4_seed42"}},
-    {"id": "b3full", "role": "chính thức ViTextVQA (đóng góp chính)",
-     "label": "B3-full — QLoRA nhận biết OCR (VietOCR · v1 · 600), ViTextVQA train đầy đủ, 1 epoch",
+    {"id": "b3full", "role": "official ViTextVQA model (main contribution)",
+     "label": "B3-full — OCR-aware QLoRA (VietOCR · v1 · 600), full ViTextVQA train, 1 epoch",
      "train_run": "W10_B3full_qlora_ocr_vietocr_v1_r16_qwen25vl_vitextvqa_full_ep1_bf16_L4_seed42", "epoch": "epoch_1",
      "notebooks": ["18_qlora_ocr_b3full_vs_b2_qwen25vl.ipynb"],
      "evals": {"vitextvqa_testfull": "W10_B3full_eval_qlora_ocr_vietocr_v1_r16_full_ep1_vitextvqa_testfull_bf16_L4_seed42",
-               "vitextvqa_testfull_exiffix (độ nhạy W14)":
+               "vitextvqa_testfull_exiffix (W14 sensitivity)":
                    "W14_B3full_eval_exiffix_qlora_ocr_vietocr_v1_r16_full_ep1_vitextvqa_testfull_bf16_L4_seed42"}},
-    {"id": "sh", "role": "prototype (adapter dùng chung)",
-     "label": "SH — QLoRA nhận biết OCR dùng chung (ViVQA + ViTextVQA 8k), 1 epoch; prototype dùng τ* = +4,85",
+    {"id": "sh", "role": "prototype (shared adapter)",
+     "label": "SH — shared OCR-aware QLoRA (ViVQA + ViTextVQA 8k), 1 epoch; the prototype uses τ* = +4.85",
      "train_run": "W11_SH_qlora_ocr_vietocr_v1_r16_qwen25vl_shared_vivqa_sub8k_ep1_bf16_L4_seed42", "epoch": "epoch_1",
      "notebooks": ["20_qlora_shared_adapter_qwen25vl.ipynb", "28_prototype_v2_live_demo_sh_qwen25vl.ipynb"],
      "evals": {"vivqa_test": "W11_SH_eval_qlora_ocr_vietocr_v1_r16_shared_ep1_vivqa_test_bf16_L4_seed42",
@@ -81,7 +81,7 @@ def build(exp_root: str) -> Dict[str, Any]:
         for tag, run in spec["evals"].items():
             mj = _load(os.path.join(exp_root, run, "metrics.json"))
             if mj is None:
-                raise FileNotFoundError(f"thiếu experiments/{run}/metrics.json")
+                raise FileNotFoundError(f"missing experiments/{run}/metrics.json")
             meta = mj.get("meta", {})
             e = {"run": run, "metrics_pct": {k: round(100 * v, 2) for k, v in mj["metrics"].items() if k in METRIC_KEYS},
                  "n": meta.get("num_samples"), "data_file": meta.get("data_file"),
@@ -101,12 +101,12 @@ def build(exp_root: str) -> Dict[str, Any]:
                 if m["adapter"] is None:
                     m["adapter"] = ad
                 elif m["adapter"]["weights_sha256"] != ad["weights_sha256"]:
-                    raise ValueError(f"{spec['id']}: các run eval dùng adapter KHÁC nhau ({run})")
+                    raise ValueError(f"{spec['id']}: the eval runs use DIFFERENT adapters ({run})")
             m["evals"][tag] = e
         if spec["train_run"]:
             tl = _load(os.path.join(exp_root, spec["train_run"], "train_log.json"))
             if tl is None:
-                raise FileNotFoundError(f"thiếu experiments/{spec['train_run']}/train_log.json")
+                raise FileNotFoundError(f"missing experiments/{spec['train_run']}/train_log.json")
             t = tl["meta"]
             cost = t.get("cost") or {}
             m["train"] = {"data_file": t.get("data_file"), "data_file_sha256": t.get("data_file_sha256"),
@@ -121,16 +121,16 @@ def build(exp_root: str) -> Dict[str, Any]:
                           "git_commit": t.get("git_commit"), "versions": t.get("versions"),
                           "epoch_adapters": t.get("epoch_adapters"), "official_epoch": spec["epoch"]}
             if m["adapter"] and spec["epoch"] and not (m["adapter"]["drive_path"] or "").endswith(spec["epoch"]):
-                raise ValueError(f"{spec['id']}: adapter eval {m['adapter']['drive_path']} không phải {spec['epoch']}")
+                raise ValueError(f"{spec['id']}: eval adapter {m['adapter']['drive_path']} is not {spec['epoch']}")
         models.append(m)
-    return {"format": FORMAT, "what": "Model chính thức của khoá luận ViVQA-VLM — sinh từ experiments/ bằng "
-                                      "src/eval/repro_manifest.py (không gõ tay). Adapter nằm trên Drive, không lên git.",
+    return {"format": FORMAT, "what": "Official models of the ViVQA-VLM thesis — generated from experiments/ by "
+                                      "src/eval/repro_manifest.py (not typed by hand). Adapters live on Drive, not in git.",
             "base_model": "Qwen/Qwen2.5-VL-3B-Instruct", "models": models}
 
 
 def to_markdown(man: Dict[str, Any]) -> str:
-    L = ["# Model chính thức (sinh tự động từ `configs/official_models.json`)", "",
-         "| id | Vai trò | Run eval | EM | ANLS | F1 | Adapter (Drive) | sha256 (12) | Notebook |", "|---|---|---|---|---|---|---|---|---|"]
+    L = ["# Official models (generated automatically from `configs/official_models.json`)", "",
+         "| id | Role | Eval run | EM | ANLS | F1 | Adapter (Drive) | sha256 (12) | Notebook |", "|---|---|---|---|---|---|---|---|---|"]
     def f(x):
         return f"{x:.2f}".replace(".", ",") if isinstance(x, (int, float)) else str(x)
     for m in man["models"]:
@@ -182,7 +182,7 @@ def _selftest() -> None:
     assert by["b3full"]["train"]["trainable_params"] == 7372800 and by["b3full"]["train"]["num_samples"] == 35159
     assert "TÁI LẬP" in by["r0"]["evals"]["textvqa_val"]["verdict"]
     assert "53.35" in to_markdown(man) or "53,35" in to_markdown(man)
-    with tempfile.TemporaryDirectory() as td:                      # kiểm adapter: đúng / sai sha / thiếu file
+    with tempfile.TemporaryDirectory() as td:                      # adapter check: correct / wrong sha / missing file
         fake = {"models": [{"id": "x", "adapter": {"drive_path": "adapters/X/epoch_1"}},
                            {"id": "y", "adapter": {"drive_path": "adapters/Y/epoch_1"}}, {"id": "z", "adapter": None}]}
         d = os.path.join(td, "adapters", "X", "epoch_1")
@@ -194,7 +194,7 @@ def _selftest() -> None:
         r = check_adapters(fake, td)
         assert len(r) == 2 and r[0]["exists"] and r[0]["weights_ok"] and not r[0]["config_ok"] and not r[0]["ok"]
         assert not r[1]["exists"] and not r[1]["ok"]
-    print("✅ selftest repro_manifest OK (6 model, số khớp báo cáo, adapter đúng epoch, kiểm sha256 adapter)")
+    print("✅ selftest repro_manifest OK (6 models, figures match the report, adapter at the right epoch, adapter sha256 check)")
 
 
 def main() -> None:
@@ -218,11 +218,11 @@ def main() -> None:
         man = json.load(open(os.path.join(REPO_ROOT, OUT_JSON), encoding="utf-8"))
         res = check_adapters(man, a.check_adapters)
         for r in res:
-            print(f"{'✅' if r['ok'] else '❌'} {r['id']:14s} {r['dir']} | có file {r['exists']} | "
-                  f"trọng số {r.get('weights_ok')} | config {r.get('config_ok')}")
+            print(f"{'✅' if r['ok'] else '❌'} {r['id']:14s} {r['dir']} | file exists {r['exists']} | "
+                  f"weights {r.get('weights_ok')} | config {r.get('config_ok')}")
         if not all(r["ok"] for r in res):
-            raise SystemExit("❌ có adapter thiếu hoặc khác biên bản")
-        print(f"✅ {len(res)}/{len(res)} adapter trùng biên bản")
+            raise SystemExit("❌ an adapter is missing or differs from the record")
+        print(f"✅ {len(res)}/{len(res)} adapters match the record")
     if not (a.build or a.check_adapters):
         ap.print_help()
 

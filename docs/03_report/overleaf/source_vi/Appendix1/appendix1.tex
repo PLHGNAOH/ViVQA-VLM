@@ -33,8 +33,9 @@ Môi trường & \path{requirements-colab.txt} \\
 
 \section{Môi trường}
 
-Mọi lần chạy dùng Google Colab Pro: GPU L4 24~GB cho huấn luyện, đánh giá và
-prototype; GPU T4 cho dựng cache OCR. Thư viện chính: PyTorch 2.11.0 (CUDA 13.0,
+Các lần chạy chính thức dùng Google Colab Pro: GPU L4 24~GB cho huấn luyện, đánh giá và
+prototype trên cloud; GPU T4 cho dựng cache OCR. Prototype cũng chạy offline trên laptop
+(Mục~\ref{sec:sd-deploy}). Thư viện chính: PyTorch 2.11.0 (CUDA 13.0,
 bản Colab cài sẵn), Transformers 5.17.0, PEFT 0.21.2, bitsandbytes 0.50.2,
 Accelerate 1.15.0, qwen-vl-utils 0.0.14 và Gradio 6.31.0. Hai lưu ý khi cài đặt:
 

@@ -1,19 +1,19 @@
 """
-make_audit_sheet.py — Tạo bảng duyệt tay (Excel) + thư mục ảnh cho W07: audit dữ liệu và phân tích lỗi.
+make_audit_sheet.py — Creates the manual review sheet (Excel) + image folder for W07: data audit and error analysis.
 
-Vấn đề: đề cương bắt buộc error analysis + hallucination analysis + thách thức tiếng Việt (dấu thanh,
-code-switching, OCR), và GVHD yêu cầu "hiểu dataset + nhiễu". Các con số tự động (EM, containment)
-không cho biết LỖI THUỘC LOẠI GÌ — phải có người xem ảnh. Script này chuẩn bị đúng 400 dòng để duyệt,
-chọn tất định (seed 42), kèm ảnh, có ô chọn nhãn sẵn (dropdown) để nhiều người duyệt song song.
+Problem: the proposal requires error analysis + hallucination analysis + Vietnamese-specific challenges (tone marks,
+code-switching, OCR), and the supervisor asked us to "understand the dataset + its noise". Automatic numbers (EM, containment)
+do not tell WHAT KIND of error it is — someone has to look at the images. This script prepares exactly 400 rows to review,
+chosen deterministically (seed 42), with images and ready-made label dropdowns so several people can review in parallel.
 
-  Sheet "data_audit"  (200 dòng): mẫu TRAIN — nhãn gốc có đúng không? (ViVQA: 25/loại câu hỏi × 4; ViTextVQA: 100)
-  Sheet "error_audit" (200 dòng): câu TEST mà B2 trả lời sai EM — lỗi thuộc loại nào? (100 ViVQA + 100 ViTextVQA)
-  Sheet "huong_dan": định nghĩa nhãn + phân công gợi ý.
-  Ảnh: <out_dir>/images/<dataset>/<tên file> (ViVQA chép từ Drive; ViTextVQA rút từng file từ zip, không giải nén cả 5,6 GB).
+  Sheet "data_audit"  (200 rows): TRAIN samples — is the original label correct? (ViVQA: 25 per question type × 4; ViTextVQA: 100)
+  Sheet "error_audit" (200 rows): TEST questions that B2 gets wrong under EM — what type of error? (100 ViVQA + 100 ViTextVQA)
+  Sheet "huong_dan": label definitions + suggested assignment.
+  Images: <out_dir>/images/<dataset>/<file name> (ViVQA copied from Drive; ViTextVQA extracted file by file from the zip, without unpacking all 5.6 GB).
 
-Chạy (máy local có Google Drive for desktop, từ gốc repo):
+Run (local machine with Google Drive for desktop, from the repo root):
     python -m src.data.make_audit_sheet --drive_root "G:/My Drive/ViVQA-VLM" --out_dir "G:/My Drive/ViVQA-VLM/audit/W07"
-Kiểm thử: python -m src.data.make_audit_sheet --selftest
+Test: python -m src.data.make_audit_sheet --selftest
 """
 from __future__ import annotations
 
@@ -87,7 +87,7 @@ def pick_train(train: List[Dict[str, Any]], dataset: str, seed: int = SEED) -> L
 
 def pick_errors(test: List[Dict[str, Any]], preds: Dict[str, List[Dict[str, Any]]], n: int = 100,
                 seed: int = SEED) -> List[Dict[str, Any]]:
-    """Câu test B2 sai EM (chọn ngẫu nhiên n câu, seed cố định), kèm dự đoán các run."""
+    """B2 test questions with wrong EM (n questions chosen at random, fixed seed), together with the predictions of each run."""
     by = {k: {p["question_id"]: p for p in v} for k, v in preds.items()}
     test_by = {str(r["question_id"]): r for r in test}
     wrong = [q for q, p in by["B2"].items() if not exact_match(p["prediction"], p["answers"])]
@@ -105,7 +105,7 @@ def pick_errors(test: List[Dict[str, Any]], preds: Dict[str, List[Dict[str, Any]
 
 
 def copy_images(names: List[str], dataset: str, drive_root: str, out_dir: str) -> Dict[str, str]:
-    """Chép ảnh cần duyệt vào <out_dir>/images/<dataset>/. Trả {tên: đường dẫn tương đối} (thiếu -> '')."""
+    """Copy the images to review into <out_dir>/images/<dataset>/. Returns {name: relative path} (missing -> '')."""
     dst = os.path.join(out_dir, "images", dataset)
     os.makedirs(dst, exist_ok=True)
     want, got = sorted(set(names)), {}
@@ -224,7 +224,7 @@ def _selftest() -> None:
         ttrain = [{"question_id": f"x{i}", "question": f"chữ {i}?", "answers": [f"b{i}"], "image": f"x{i % 30}.jpg"} for i in range(150)]
         ttest = [{"question_id": f"xt{i}", "question": f"đọc {i}?", "answers": ["vinmart"], "image": f"x{i % 30}.jpg"} for i in range(160)]
         with zipfile.ZipFile(os.path.join(drive, DATA["vitextvqa"]["zip"]), "w") as zf:
-            for i in range(29):                     # x29.jpg cố ý thiếu -> phải báo trong images_missing
+            for i in range(29):                     # x29.jpg intentionally missing -> must be reported in images_missing
                 zf.writestr(f"ViTextVQA_images/x{i}.jpg", b"img")
         for ds, tr, te in (("vivqa", vtrain, vtest), ("vitextvqa", ttrain, ttest)):
             json.dump(tr, open(os.path.join(drive, DATA[ds]["train"]), "w", encoding="utf-8"), ensure_ascii=False)
@@ -241,26 +241,26 @@ def _selftest() -> None:
         assert wb.sheetnames == ["huong_dan", "data_audit", "error_audit"]
         da, ea = wb["data_audit"], wb["error_audit"]
         qt = [da.cell(i, 4).value for i in range(2, 102)]
-        assert all(qt.count(t) == 25 for t in types), "ViVQA phải 25 mẫu/loại"
+        assert all(qt.count(t) == 25 for t in types), "ViVQA must have 25 samples/type"
         hdr = [c.value for c in ea[1]]
         assert hdr[-5:] == ["loai_loi", "b2_dung_nghia", "hallucination", "ghi_chu", "nguoi_duyet"]
         b2 = hdr.index("B2") + 1
-        assert all(ea.cell(i, b2).value == "sai" for i in range(2, 202)), "error_audit chỉ chứa câu B2 sai"
+        assert all(ea.cell(i, b2).value == "sai" for i in range(2, 202)), "error_audit contains only questions B2 got wrong"
         assert ea.cell(2, hdr.index("anh") + 1).hyperlink is not None
         assert os.path.exists(os.path.join(out, "images", "vitextvqa", "x0.jpg"))
         assert len(ea.data_validations.dataValidation) == 3
-        rep2 = build(drive, out, exp)                # chạy lại: tất định, không lỗi khi ảnh đã có
+        rep2 = build(drive, out, exp)                # re-run: deterministic, no error when the images already exist
         assert rep2["data_audit_rows"] == 200
         wb2 = load_workbook(rep2["xlsx"])
-        assert [c.value for c in wb2["error_audit"]["C"]] == [c.value for c in ea["C"]], "phải tất định"
+        assert [c.value for c in wb2["error_audit"]["C"]] == [c.value for c in ea["C"]], "must be deterministic"
     print("SELFTEST OK")
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Tạo bảng duyệt tay W07 (data_audit + error_audit) kèm ảnh.")
+    ap = argparse.ArgumentParser(description="Build the W07 manual review sheets (data_audit + error_audit) with images.")
     ap.add_argument("--drive_root", default="G:/My Drive/ViVQA-VLM")
-    ap.add_argument("--out_dir", default=None, help="Mặc định <drive_root>/audit/W07")
-    ap.add_argument("--exp_root", default=os.path.join(REPO_ROOT, "experiments"), help="Thư mục experiments có predictions")
+    ap.add_argument("--out_dir", default=None, help="Default <drive_root>/audit/W07")
+    ap.add_argument("--exp_root", default=os.path.join(REPO_ROOT, "experiments"), help="experiments folder with predictions")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:

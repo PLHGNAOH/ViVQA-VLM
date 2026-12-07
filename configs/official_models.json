@@ -1,12 +1,12 @@
 {
  "format": "vivqa-vlm/official-models/v1",
- "what": "Model chính thức của khoá luận ViVQA-VLM — sinh từ experiments/ bằng src/eval/repro_manifest.py (không gõ tay). Adapter nằm trên Drive, không lên git.",
+ "what": "Official models of the ViVQA-VLM thesis — generated from experiments/ by src/eval/repro_manifest.py (not typed by hand). Adapters live on Drive, not in git.",
  "base_model": "Qwen/Qwen2.5-VL-3B-Instruct",
  "models": [
   {
    "id": "r0",
-   "role": "tái lập baseline",
-   "label": "R0 — Qwen2.5-VL-3B zero-shot trên TextVQA val (so số công bố 79,3)",
+   "role": "baseline reproduction",
+   "label": "R0 — Qwen2.5-VL-3B zero-shot on TextVQA val (vs the published 79.3)",
    "notebooks": [
     "06_r0_textvqa_repro_qwen25vl.ipynb"
    ],
@@ -86,8 +86,8 @@
   },
   {
    "id": "b2_vitextvqa",
-   "role": "bước thích nghi",
-   "label": "B2 — QLoRA r16, ViTextVQA train đầy đủ, 1 epoch, không OCR",
+   "role": "adaptation step",
+   "label": "B2 — QLoRA r16, full ViTextVQA train, 1 epoch, no OCR",
    "notebooks": [
     "04_qlora_qwen25vl.ipynb",
     "08_fulltest_vitextvqa_b1_b2.ipynb"
@@ -173,8 +173,8 @@
   },
   {
    "id": "c3_vivqa",
-   "role": "chính thức ViVQA",
-   "label": "C3 — QLoRA r16, ViVQA train, lịch 2 epoch, adapter sau epoch 2",
+   "role": "official ViVQA model",
+   "label": "C3 — QLoRA r16, ViVQA train, 2-epoch schedule, adapter after epoch 2",
    "notebooks": [
     "16_qlora_vivqa_2epoch_select_qwen25vl.ipynb"
    ],
@@ -260,8 +260,8 @@
   },
   {
    "id": "b3full",
-   "role": "chính thức ViTextVQA (đóng góp chính)",
-   "label": "B3-full — QLoRA nhận biết OCR (VietOCR · v1 · 600), ViTextVQA train đầy đủ, 1 epoch",
+   "role": "official ViTextVQA model (main contribution)",
+   "label": "B3-full — OCR-aware QLoRA (VietOCR · v1 · 600), full ViTextVQA train, 1 epoch",
    "notebooks": [
     "18_qlora_ocr_b3full_vs_b2_qwen25vl.ipynb"
    ],
@@ -294,7 +294,7 @@
       "min_conf": 0.0
      }
     },
-    "vitextvqa_testfull_exiffix (độ nhạy W14)": {
+    "vitextvqa_testfull_exiffix (W14 sensitivity)": {
      "run": "W14_B3full_eval_exiffix_qlora_ocr_vietocr_v1_r16_full_ep1_vitextvqa_testfull_bf16_L4_seed42",
      "metrics_pct": {
       "exact_match": 53.63,
@@ -380,8 +380,8 @@
   },
   {
    "id": "sh",
-   "role": "prototype (adapter dùng chung)",
-   "label": "SH — QLoRA nhận biết OCR dùng chung (ViVQA + ViTextVQA 8k), 1 epoch; prototype dùng τ* = +4,85",
+   "role": "prototype (shared adapter)",
+   "label": "SH — shared OCR-aware QLoRA (ViVQA + ViTextVQA 8k), 1 epoch; the prototype uses τ* = +4.85",
    "notebooks": [
     "20_qlora_shared_adapter_qwen25vl.ipynb",
     "28_prototype_v2_live_demo_sh_qwen25vl.ipynb"

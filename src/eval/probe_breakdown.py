@@ -1,15 +1,15 @@
 """
-probe_breakdown.py — Tách metric của dtype probe (fp16 vs fp32) theo 2 nhóm.
+probe_breakdown.py — Splits the metrics of the dtype probe (fp16 vs fp32) into 2 groups.
 
-- failed_group : các câu có question_id nằm trong failed_ids.json (câu hỏng ở fp16).
-- control_group: các câu còn lại của tập probe.
+- failed_group : questions whose question_id is in failed_ids.json (broken under fp16).
+- control_group: the remaining questions of the probe set.
 
-Metric từng nhóm tính bằng src.eval.metrics.evaluate_predictions (không viết lại).
-Ngoài ra đếm:
-- n_recovered: câu trong failed_group SAI ở fp16 -> ĐÚNG ở fp32 (theo exact_match).
-- n_regressed: câu trong control_group ĐÚNG ở fp16 -> SAI ở fp32.
+Metrics per group are computed with src.eval.metrics.evaluate_predictions (not re-implemented).
+It also counts:
+- n_recovered: questions in failed_group WRONG under fp16 -> CORRECT under fp32 (by exact_match).
+- n_regressed: questions in control_group CORRECT under fp16 -> WRONG under fp32.
 
-Chạy:
+Run:
     python src/eval/probe_breakdown.py \
         --fp16_dir experiments/W06_probe_fp16_qwen25vl_vitextvqa73_seed42 \
         --fp32_dir experiments/W06_probe_fp32_qwen25vl_vitextvqa73_seed42 \
@@ -42,12 +42,12 @@ def load_json(path: str) -> Any:
 def load_predictions(run_dir: str) -> List[Dict[str, Any]]:
     records = load_json(os.path.join(run_dir, "predictions.json"))
     if not isinstance(records, list):
-        raise ValueError(f"Kỳ vọng list trong {run_dir}/predictions.json, nhận {type(records).__name__}")
+        raise ValueError(f"Expected a list in {run_dir}/predictions.json, got {type(records).__name__}")
     return records
 
 
 def group_metrics(records: List[Dict[str, Any]]) -> Dict[str, float]:
-    """Metric trung bình trên 1 nhóm bản ghi."""
+    """Mean metric over 1 group of records."""
     return evaluate_predictions(
         predictions=[r.get("prediction", "") for r in records],
         references=[r.get("answers", []) for r in records],
@@ -57,7 +57,7 @@ def group_metrics(records: List[Dict[str, Any]]) -> Dict[str, float]:
 
 
 def per_sample_em(records: List[Dict[str, Any]]) -> Dict[str, float]:
-    """{question_id: exact_match} cho từng mẫu."""
+    """{question_id: exact_match} per sample."""
     return {
         r["question_id"]: evaluate_predictions(
             predictions=[r.get("prediction", "")],
@@ -78,10 +78,10 @@ def split_groups(records: List[Dict[str, Any]], failed: Set[str]):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--fp16_dir", required=True, help="Thư mục run fp16 (chứa predictions.json).")
-    parser.add_argument("--fp32_dir", required=True, help="Thư mục run fp32 (chứa predictions.json).")
-    parser.add_argument("--failed_ids", required=True, help="Đường dẫn failed_ids.json.")
-    parser.add_argument("--out", required=True, help="Đường dẫn file JSON đầu ra.")
+    parser.add_argument("--fp16_dir", required=True, help="fp16 run folder (containing predictions.json).")
+    parser.add_argument("--fp32_dir", required=True, help="fp32 run folder (containing predictions.json).")
+    parser.add_argument("--failed_ids", required=True, help="Path to failed_ids.json.")
+    parser.add_argument("--out", required=True, help="Path to the output JSON file.")
     args = parser.parse_args()
 
     failed: Set[str] = set(load_json(args.failed_ids)["question_ids"])
@@ -90,8 +90,8 @@ def main() -> int:
     ids16 = {r["question_id"] for r in runs["fp16"]}
     ids32 = {r["question_id"] for r in runs["fp32"]}
     if ids16 != ids32:
-        raise ValueError(f"question_id của 2 run không khớp (chỉ fp16: {len(ids16 - ids32)}, "
-                         f"chỉ fp32: {len(ids32 - ids16)})")
+        raise ValueError(f"the question_ids of the 2 runs do not match (fp16 only: {len(ids16 - ids32)}, "
+                         f"fp32 only: {len(ids32 - ids16)})")
 
     metrics: Dict[str, Dict[str, Dict[str, float]]] = {}
     groups: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}

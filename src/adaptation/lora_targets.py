@@ -1,24 +1,24 @@
 """
-lora_targets.py — Chọn lớp gắn LoRA cho Qwen2.5-VL và KIỂM rằng LoRA không lọt vào vision encoder.
+lora_targets.py — Selects the layers that receive LoRA in Qwen2.5-VL and CHECKS that LoRA does not leak into the vision encoder.
 
-Vấn đề (W10, ablation H3/H4):
-  Qwen2.5-VL có HAI khối dùng tên lớp giống nhau:
-    - LLM decoder : ...layers.<i>.self_attn.{q,k,v,o}_proj  và  ...layers.<i>.mlp.{gate,up,down}_proj
-    - Vision tower: ...visual.blocks.<i>.attn.{qkv,proj}     và  ...visual.blocks.<i>.mlp.{gate,up,down}_proj
-  PEFT khớp `target_modules` dạng LIST theo HẬU TỐ tên lớp. Viết ["gate_proj", "up_proj", "down_proj"]
-  sẽ gắn LoRA vào CẢ MLP của vision tower -> ablation "all-linear" không còn so sánh sạch với
-  attention-only (khác cả vị trí lẫn ngân sách tham số). Cấu hình attention-only hiện tại an toàn
-  (vision dùng `qkv`/`proj`, không có q_proj), nhưng mọi cấu hình mới phải đi qua module này.
+Problem (W10, ablation H3/H4):
+  Qwen2.5-VL has TWO blocks that use the same layer names:
+    - LLM decoder : ...layers.<i>.self_attn.{q,k,v,o}_proj  and  ...layers.<i>.mlp.{gate,up,down}_proj
+    - Vision tower: ...visual.blocks.<i>.attn.{qkv,proj}     and  ...visual.blocks.<i>.mlp.{gate,up,down}_proj
+  PEFT matches a LIST of `target_modules` by layer-name SUFFIX. Writing ["gate_proj", "up_proj", "down_proj"]
+  would attach LoRA to the vision tower's MLP AS WELL -> the "all-linear" ablation would no longer be a clean comparison with
+  attention-only (different placement and parameter budget). The current attention-only configuration is safe
+  (vision uses `qkv`/`proj`, there is no q_proj), but every new configuration must go through this module.
 
-Giải pháp:
-  1. PRESETS: tên preset -> target_modules. Preset có MLP dùng REGEX (PEFT khớp bằng re.fullmatch)
-     chỉ nhận lớp `layers.<i>.(self_attn|mlp)...` và loại mọi tên chứa "visual".
-  2. `audit_lora_modules(model)`: sau khi gắn LoRA, liệt kê lớp đã gắn theo khối (LLM / vision) và
-     theo hậu tố, đếm tham số LoRA thật. Có lớp vision -> lỗi (dừng trước khi tốn 3 giờ GPU).
-  3. `expected_lora_params(...)`: số tham số tính tay từ kích thước kiến trúc (để đối chiếu log và
-     ghi vào thesis: "cùng ngân sách tham số").
+Solution:
+  1. PRESETS: preset name -> target_modules. Presets with MLP use a REGEX (PEFT matches with re.fullmatch)
+     that accepts only `layers.<i>.(self_attn|mlp)...` layers and rejects every name containing "visual".
+  2. `audit_lora_modules(model)`: after attaching LoRA, list the attached layers by block (LLM / vision) and
+     by suffix, and count the real LoRA parameters. Any vision layer -> error (stops before spending 3 GPU hours).
+  3. `expected_lora_params(...)`: the parameter count computed by hand from the architecture sizes (to cross-check the log and
+     to state in the thesis: "same parameter budget").
 
-Module thuần Python ở phần preset/đếm (không cần torch) -> kiểm thử offline được:
+The preset/counting part is pure Python (no torch needed) -> testable offline:
     python -m src.adaptation.lora_targets --selftest
 """
 from __future__ import annotations
@@ -30,31 +30,31 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Union
 ATTN_SUFFIXES = ("q_proj", "k_proj", "v_proj", "o_proj")
 MLP_SUFFIXES = ("gate_proj", "up_proj", "down_proj")
 
-# Regex khớp ĐÚNG lớp tuyến tính của LLM decoder (không lớp nào của vision tower, không lm_head).
+# Regex that matches EXACTLY the linear layers of the LLM decoder (no vision-tower layer, no lm_head).
 ALL_LINEAR_LLM_REGEX = (r"^(?!.*visual).*layers\.\d+\."
                         r"(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)$")
 
-# preset -> (target_modules đưa vào LoraConfig, các hậu tố phải được gắn)
+# preset -> (target_modules passed to LoraConfig, suffixes that must be attached)
 PRESETS: Dict[str, Dict[str, Any]] = {
-    # Giữ NGUYÊN list cũ (W07–W09) -> chữ ký và adapter_config các run cũ không đổi.
+    # Keep the old list (W07–W09) UNCHANGED -> signatures and adapter_config of old runs do not change.
     "attn": {"target_modules": list(ATTN_SUFFIXES), "suffixes": ATTN_SUFFIXES},
     "all_linear_llm": {"target_modules": ALL_LINEAR_LLM_REGEX, "suffixes": ATTN_SUFFIXES + MLP_SUFFIXES},
 }
 
-# Kích thước LLM decoder của Qwen2.5-VL-3B-Instruct (config.json trên HF).
+# LLM decoder size of Qwen2.5-VL-3B-Instruct (config.json on HF).
 QWEN25VL_3B_LLM = {"model_id": "Qwen/Qwen2.5-VL-3B-Instruct", "num_layers": 36, "hidden": 2048,
                    "intermediate": 11008, "num_heads": 16, "num_kv_heads": 2}
 
 
 def preset_target_modules(name: str) -> Union[List[str], str]:
     if name not in PRESETS:
-        raise ValueError(f"--lora_targets phải là một trong {list(PRESETS)}")
+        raise ValueError(f"--lora_targets must be one of {list(PRESETS)}")
     tm = PRESETS[name]["target_modules"]
     return list(tm) if isinstance(tm, (list, tuple)) else tm
 
 
 def preset_of(target_modules: Union[Sequence[str], str]) -> Optional[str]:
-    """Ngược lại: target_modules trong config -> tên preset (None nếu không khớp preset nào)."""
+    """Reverse direction: target_modules in the config -> preset name (None if it matches no preset)."""
     for name, p in PRESETS.items():
         tm = p["target_modules"]
         if isinstance(tm, str) and isinstance(target_modules, str) and tm == target_modules:
@@ -65,8 +65,8 @@ def preset_of(target_modules: Union[Sequence[str], str]) -> Optional[str]:
 
 
 def peft_matches(key: str, target_modules: Union[Sequence[str], str]) -> bool:
-    """Mô phỏng luật khớp của PEFT (peft.tuners.tuners_utils.check_target_module_exists):
-    chuỗi -> re.fullmatch; list -> key == t hoặc key kết thúc bằng '.' + t."""
+    """Emulates PEFT's matching rule (peft.tuners.tuners_utils.check_target_module_exists):
+    string -> re.fullmatch; list -> key == t or key ends with '.' + t."""
     if isinstance(target_modules, str):
         return re.fullmatch(target_modules, key) is not None
     return any(key == t or key.endswith("." + t) for t in target_modules)
@@ -81,7 +81,7 @@ def suffix_of(name: str) -> str:
 
 
 def expected_lora_params(r: int, suffixes: Iterable[str], arch: Dict[str, int] = QWEN25VL_3B_LLM) -> int:
-    """Số tham số LoRA = sum_lớp r * (in + out). Chỉ LLM decoder (vision không gắn)."""
+    """Number of LoRA parameters = sum_layers r * (in + out). LLM decoder only (vision is not wrapped)."""
     h, inter = arch["hidden"], arch["intermediate"]
     kv = arch["num_kv_heads"] * (h // arch["num_heads"])
     shapes = {"q_proj": (h, h), "k_proj": (h, kv), "v_proj": (h, kv), "o_proj": (h, h),
@@ -91,7 +91,7 @@ def expected_lora_params(r: int, suffixes: Iterable[str], arch: Dict[str, int] =
 
 
 def summarize_targets(names: Iterable[str]) -> Dict[str, Any]:
-    """Gom danh sách tên lớp đã gắn LoRA thành bảng đếm theo khối và hậu tố."""
+    """Group the list of LoRA-wrapped layer names into a count table by block and suffix."""
     names = list(names)
     by_tower: Dict[str, int] = {}
     by_suffix: Dict[str, int] = {}
@@ -105,27 +105,27 @@ def summarize_targets(names: Iterable[str]) -> Dict[str, Any]:
 
 def check_summary(summary: Dict[str, Any], expected_suffixes: Optional[Sequence[str]] = None,
                   num_layers: Optional[int] = None, allow_vision: bool = False) -> None:
-    """Dừng nếu LoRA lọt vào vision, hoặc (khi biết preset) thiếu/thừa hậu tố, hoặc số lớp/hậu tố lệch."""
+    """Stop if LoRA leaks into the vision tower, or (when the preset is known) suffixes are missing/extra, or the layer/suffix counts mismatch."""
     if not allow_vision and summary["by_tower"].get("vision", 0):
-        raise ValueError(f"LoRA đã gắn vào {summary['by_tower']['vision']} lớp của VISION tower "
-                         f"(vd {summary['vision_examples']}) -> sửa target_modules (dùng preset all_linear_llm)")
+        raise ValueError(f"LoRA was attached to {summary['by_tower']['vision']} layers of the VISION tower "
+                         f"(e.g. {summary['vision_examples']}) -> fix target_modules (use the all_linear_llm preset)")
     if summary["n_modules"] == 0:
-        raise ValueError("Không lớp nào được gắn LoRA -> target_modules không khớp tên lớp của model")
+        raise ValueError("No layer received LoRA -> target_modules does not match the model's layer names")
     if expected_suffixes is not None:
         got = set(summary["by_suffix"])
         if got != set(expected_suffixes):
-            raise ValueError(f"Hậu tố được gắn {sorted(got)} ≠ kỳ vọng {sorted(expected_suffixes)}")
+            raise ValueError(f"Wrapped suffixes {sorted(got)} ≠ expected {sorted(expected_suffixes)}")
         if num_layers is not None:
             bad = {s: c for s, c in summary["by_suffix"].items() if c != num_layers}
             if bad:
-                raise ValueError(f"Mỗi hậu tố phải có đúng {num_layers} lớp (1 lớp/layer), lệch: {bad}")
+                raise ValueError(f"Each suffix must have exactly {num_layers} layers (1 per decoder layer), mismatched: {bad}")
 
 
 def audit_lora_modules(model, cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """Sau get_peft_model: lớp nào đã gắn LoRA, bao nhiêu tham số LoRA thật, có lọt vision không.
+    """After get_peft_model: which layers have LoRA, how many real LoRA parameters, whether anything leaked into vision.
 
-    Đếm tham số LoRA trực tiếp từ lora_A/lora_B (không phụ thuộc cách PEFT đếm model 4-bit).
-    Lỗi -> raise trước khi train (mất ≈ 4 phút nạp model thay vì 3 giờ train sai cấu hình).
+    LoRA parameters are counted directly from lora_A/lora_B (independent of how PEFT counts a 4-bit model).
+    Error -> raise before training (costs ≈ 4 minutes of model loading instead of 3 hours of training a wrong configuration).
     """
     names, lora_params = [], 0
     for name, mod in model.named_modules():
@@ -142,19 +142,19 @@ def audit_lora_modules(model, cfg: Dict[str, Any]) -> Dict[str, Any]:
                   allow_vision=bool(lcfg.get("allow_vision", False)))
     expected = expected_lora_params(int(lcfg["r"]), expected_suffixes) if (arch and expected_suffixes) else None
     if expected is not None and expected != lora_params:
-        raise ValueError(f"Tham số LoRA đếm được {lora_params:,} ≠ tính tay {expected:,} -> kiểm kiến trúc/target_modules")
+        raise ValueError(f"Counted LoRA parameters {lora_params:,} ≠ hand-computed {expected:,} -> check the architecture/target_modules")
     return {**summary, "preset": preset, "lora_params_counted": lora_params,
             "lora_params_expected": expected, "r": int(lcfg["r"]), "lora_alpha": lcfg["lora_alpha"]}
 
 
 # --------------------------------------------------------------------------- #
-# Kiểm thử offline — tên lớp lấy theo bố cục transformers 5.x VÀ bố cục cũ (4.49–4.51)
+# Offline tests — class names follow the transformers 5.x layout AND the old layout (4.49–4.51)
 # --------------------------------------------------------------------------- #
 def _fake_module_names(layout: str, n_layers: int = 36, n_blocks: int = 32) -> List[str]:
     if layout == "v5":
         llm, vis = "model.language_model.layers", "model.visual.blocks"
         merger = "model.visual.merger.mlp"
-    else:   # bố cục cũ: model.layers / visual.blocks
+    else:   # old layout: model.layers / visual.blocks
         llm, vis, merger = "model.layers", "visual.blocks", "visual.merger.mlp"
     names = []
     for i in range(n_layers):
@@ -176,7 +176,7 @@ class _P:
 
 
 class _Lin:
-    """Lớp tuyến tính giả: nếu được gắn LoRA thì có lora_A/lora_B (dict adapter -> module có parameters())."""
+    """Fake linear layer: if LoRA is attached it has lora_A/lora_B (adapter dict -> module with parameters())."""
     def __init__(self, fan_in=0, fan_out=0, r=0):
         if r:
             self.lora_A = {"default": _Mod(r * fan_in)}
@@ -215,66 +215,66 @@ def _selftest_audit() -> None:
         a = audit_lora_modules(_FakePeft(names, cfg["lora"]["target_modules"], r), cfg)
         assert a["by_tower"] == {"llm": n_mod} and a["preset"] == preset, a
         assert a["lora_params_counted"] == a["lora_params_expected"] == expected_lora_params(r, PRESETS[preset]["suffixes"])
-    # list hậu tố ngây thơ -> lọt vision -> audit phải dừng
+    # naive suffix list -> vision layers slip in -> the audit must stop
     naive = list(ATTN_SUFFIXES + MLP_SUFFIXES)
     cfg = {"model": {"model_id": QWEN25VL_3B_LLM["model_id"]}, "lora": {"r": 4, "lora_alpha": 8, "target_modules": naive}}
     try:
         audit_lora_modules(_FakePeft(names, naive, 4), cfg)
-        raise AssertionError("audit không chặn LoRA lọt vision")
+        raise AssertionError("the audit does not block LoRA leaking into vision")
     except ValueError:
         pass
     print("lora audit OK")
 
 
 def _selftest() -> None:
-    # (a) số tham số: attention r=16 phải khớp đúng số đã log ở W07–W09 (7.372.800)
+    # (a) parameter count: attention r=16 must match exactly the number logged in W07–W09 (7,372,800)
     assert expected_lora_params(16, ATTN_SUFFIXES) == 7_372_800
     assert expected_lora_params(64, ATTN_SUFFIXES) == 29_491_200
-    assert expected_lora_params(4, ATTN_SUFFIXES + MLP_SUFFIXES) == 7_483_392   # cùng ngân sách (+1,5%)
+    assert expected_lora_params(4, ATTN_SUFFIXES + MLP_SUFFIXES) == 7_483_392   # same budget (+1.5%)
     assert expected_lora_params(16, ATTN_SUFFIXES + MLP_SUFFIXES) == 29_933_568
 
     for layout in ("v5", "old"):
         names = _fake_module_names(layout)
-        # (b) preset attn (list cũ): đúng 36×4 lớp LLM, 0 lớp vision
+        # (b) attn preset (old list): exactly 36×4 LLM layers, 0 vision layers
         s = summarize_targets(n for n in names if peft_matches(n, preset_target_modules("attn")))
         assert s["by_tower"] == {"llm": 144} and s["by_suffix"] == {k: 36 for k in ATTN_SUFFIXES}, s
         check_summary(s, ATTN_SUFFIXES, 36)
-        # (c) preset all_linear_llm (regex): đúng 36×7 lớp LLM, 0 lớp vision, không lm_head/merger
+        # (c) all_linear_llm preset (regex): exactly 36×7 LLM layers, 0 vision layers, no lm_head/merger
         s = summarize_targets(n for n in names if peft_matches(n, preset_target_modules("all_linear_llm")))
         assert s["by_tower"] == {"llm": 252}, s
         assert s["by_suffix"] == {k: 36 for k in ATTN_SUFFIXES + MLP_SUFFIXES}, s
         check_summary(s, ATTN_SUFFIXES + MLP_SUFFIXES, 36)
-        # (d) BẪY: list hậu tố MLP ngây thơ -> lọt 32×3 lớp vision -> phải bị chặn
+        # (d) TRAP: a naive list of MLP suffixes -> lets 32×3 vision layers through -> must be blocked
         naive = list(ATTN_SUFFIXES + MLP_SUFFIXES)
         s = summarize_targets(n for n in names if peft_matches(n, naive))
         assert s["by_tower"] == {"llm": 252, "vision": 96}, s
         try:
             check_summary(s)
-            raise AssertionError("không chặn LoRA lọt vào vision")
+            raise AssertionError("LoRA leaking into vision not blocked")
         except ValueError:
             pass
 
-    # (e) thiếu hậu tố / sai số lớp -> chặn
+    # (e) missing suffix / wrong layer count -> blocked
     for bad in [{"n_modules": 108, "by_tower": {"llm": 108}, "by_suffix": {"q_proj": 36, "k_proj": 36, "v_proj": 36}},
                 {"n_modules": 140, "by_tower": {"llm": 140},
                  "by_suffix": {"q_proj": 36, "k_proj": 36, "v_proj": 36, "o_proj": 32}},
                 {"n_modules": 0, "by_tower": {}, "by_suffix": {}}]:
         try:
             check_summary({**bad, "vision_examples": []}, ATTN_SUFFIXES, 36)
-            raise AssertionError(f"không chặn {bad}")
+            raise AssertionError(f"{bad} not blocked")
         except ValueError:
             pass
 
-    # (e2) audit_lora_modules trên model giả (cùng giao diện named_modules / lora_A / lora_B như PEFT)
+    # (e2) audit_lora_modules on a fake model (same named_modules / lora_A / lora_B interface as PEFT)
     _selftest_audit()
 
-    # (f) preset_of nhận lại preset (để chữ ký run cũ không bị gán nhầm)
+    # (f) preset_of recognises the preset again (so signatures of old runs are not misassigned)
     assert preset_of(["q_proj", "k_proj", "v_proj", "o_proj"]) == "attn"
     assert preset_of(ALL_LINEAR_LLM_REGEX) == "all_linear_llm"
     assert preset_of(["q_proj", "v_proj"]) is None
     try:
         preset_target_modules("all_linear")
-        raise AssertionError("không chặn preset lạ")
+        raise AssertionError("unknown preset not blocked")
     except ValueError:
         pass
     print("lora targets OK")
@@ -282,9 +282,9 @@ def _selftest() -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Preset target_modules LoRA cho Qwen2.5-VL + kiểm không lọt vision.")
+    ap = argparse.ArgumentParser(description="LoRA target_modules presets for Qwen2.5-VL + check that nothing leaks into vision.")
     ap.add_argument("--selftest", action="store_true")
-    ap.add_argument("--show", action="store_true", help="In bảng preset + số tham số tính tay theo r")
+    ap.add_argument("--show", action="store_true", help="Print the preset table + hand-computed parameter counts per r")
     a = ap.parse_args()
     if a.selftest:
         _selftest()

@@ -1,11 +1,11 @@
 """
-diagnose_pipeline.py — chẩn đoán một (ảnh, câu hỏi) qua Backend.ask (không UI cache).
+diagnose_pipeline.py — diagnoses one (image, question) through Backend.ask (no UI cache).
 
-Lưu docs/04_eval/diag/<YYYY-MM-DD>/ :
-  meta.json, prompt.txt, image_to_processor.png, configs_compare.md (nếu --write_compare),
+Saves to docs/04_eval/diag/<YYYY-MM-DD>/ :
+  meta.json, prompt.txt, image_to_processor.png, configs_compare.md (with --write_compare),
   answers_4cfg.json
 
-Chạy:
+Run:
   python -m src.prototype.diagnose_pipeline \\
     --image D:\\vivqa_models\\diag\\cat.jpg \\
     --question \"Con vật trong ảnh là con gì\"
@@ -23,7 +23,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 
 
 def _ensure_threads() -> Dict[str, str]:
-    """Đặt OMP/MKL trước mọi import Paddle (giống run_local_windows.ps1)."""
+    """Set OMP/MKL before any Paddle import (same as run_local_windows.ps1)."""
     for k, v in (("OMP_NUM_THREADS", "12"), ("MKL_NUM_THREADS", "12")):
         if not os.environ.get(k):
             os.environ[k] = v
@@ -182,8 +182,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = ap.parse_args(argv)
 
     if not os.path.exists(args.image):
-        print(f"STOP: không thấy ảnh {args.image}", file=sys.stderr)
-        print("Hãy đặt file vào đúng đường dẫn rồi chạy lại (B1 yêu cầu D:\\vivqa_models\\diag\\cat.jpg).",
+        print(f"STOP: image {args.image} not found", file=sys.stderr)
+        print("Put the file at the correct path and run again (B1 expects D:\\vivqa_models\\diag\\cat.jpg).",
               file=sys.stderr)
         return 3
 

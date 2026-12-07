@@ -1,24 +1,24 @@
 """
-full_eval_table.py — Bảng đánh giá ĐẦY ĐỦ (W11, bước 2): mọi run chính × 2 dataset, chỉ đọc file đã có, KHÔNG cần GPU.
+full_eval_table.py — FULL evaluation table (W11, step 2): every main run × 2 datasets, reads existing files only, NO GPU needed.
 
-Vấn đề: số liệu nằm rải ở ~30 thư mục experiments/ (W07–W10), mỗi README tuần chỉ chép một phần. Viết Results
-(R6) và slide từ các bản chép tay dễ lệch số. Script này là NGUỒN DUY NHẤT cho bảng kết quả chính:
-    1. đọc metrics.json của từng run eval (EM, VQA-Acc, ANLS, token-F1, s/câu, GPU);
-    2. TÍNH LẠI EM/VQA-Acc/ANLS/F1 từ predictions.json bằng src/eval/metrics.py và DỪNG nếu lệch metrics.json
-       (bắt lỗi chép nhầm thư mục / file bị ghi đè);
-    3. lần ngược adapter -> run train -> train_log.json để lấy chi phí (giờ train, VRAM đỉnh, tham số train, MB adapter);
-    4. kiểm quy ước VQA-Acc: đếm số câu có > 1 đáp án gold. Bằng 0 ở cả 2 dataset -> VQA-Acc ≡ EM (ghi vào thesis);
-    5. độ ổn định theo seed (B2-sub, B3: seed 42/43/44 trên test2000).
+Problem: the numbers are spread over ~30 experiments/ folders (W07–W10), and each weekly README copies only part of them. Writing Results
+(R6) and slides from hand copies easily introduces wrong numbers. This script is the SINGLE SOURCE for the main results table:
+    1. reads metrics.json of each eval run (EM, VQA-Acc, ANLS, token-F1, s/question, GPU);
+    2. RECOMPUTES EM/VQA-Acc/ANLS/F1 from predictions.json with src/eval/metrics.py and STOPS if it differs from metrics.json
+       (catches a wrong folder copy / an overwritten file);
+    3. traces adapter -> train run -> train_log.json to get the cost (training hours, peak VRAM, trainable parameters, adapter MB);
+    4. checks the VQA-Acc convention: counts questions with > 1 gold answer. Zero on both datasets -> VQA-Acc ≡ EM (stated in the thesis);
+    5. seed stability (B2-sub, B3: seeds 42/43/44 on test2000).
 
-Đầu ra (thư mục --out, mặc định experiments/W11_full_eval_table/):
-    full_eval_table.json  — toàn bộ số + kiểm tra (máy đọc)
-    full_eval_table.csv   — 1 dòng / run (dán vào Excel / thesis)
-    full_eval_table.md    — các bảng đã định dạng (đọc nhanh, chép vào R6)
+Output (folder --out, default experiments/W11_full_eval_table/):
+    full_eval_table.json  — all numbers + checks (machine-readable)
+    full_eval_table.csv   — 1 row per run (paste into Excel / the thesis)
+    full_eval_table.md    — formatted tables (quick reading, copied into R6)
 
-Chạy (máy local hoặc Colab, chỉ CPU, ≈ 2–4 phút vì tính lại metric trên ~60.000 câu):
+Run (local machine or Colab, CPU only, ≈ 2–4 minutes because metrics are recomputed on ~60,000 questions):
     python -m src.eval.full_eval_table
     python -m src.eval.full_eval_table --exp_root experiments --out experiments/W11_full_eval_table
-Kiểm thử offline:
+Offline test:
     python -m src.eval.full_eval_table --selftest
 """
 from __future__ import annotations
@@ -39,18 +39,18 @@ if REPO_ROOT not in sys.path:
 from src.eval.metrics import evaluate_predictions  # noqa: E402
 
 METRICS = ("exact_match", "vqa_accuracy", "anls", "token_f1")
-TOL = 1e-9                     # metrics.json phải khớp tính lại tới sai số làm tròn float
+TOL = 1e-9                     # metrics.json must match the recomputation up to float rounding error
 
 # --------------------------------------------------------------------------- #
-# DANH SÁCH RUN CHÍNH (sửa ở ĐÂY khi có run mới). W11: thêm SH (adapter dùng chung) vào 2 bảng.
-#   id      : tên dùng trong thesis/slide (đánh số chính thức sau Review 2)
-#   section : bảng nào trong file .md
-#   eval    : thư mục run eval trong experiments/
-#   train   : thư mục run train (None = không train: zero-shot / few-shot / model tham chiếu)
-#   ref     : id của dòng mốc để tính ΔEM trong cùng bảng (None = không tính)
-# Ghi chú tên thư mục: ablation A1 (module) nằm ở W10_A2_*, A2 (rank) ở W10_A3_* — xem bảng ánh xạ docs/W10/README.md.
+# LIST OF MAIN RUNS (edit HERE when there is a new run). W11: SH (shared adapter) added to 2 tables.
+#   id      : name used in the thesis/slides (official numbering after Review 2)
+#   section : which table in the .md file
+#   eval    : eval run folder in experiments/
+#   train   : train run folder (None = no training: zero-shot / few-shot / reference model)
+#   ref     : id of the reference row used to compute ΔEM in the same table (None = not computed)
+# Folder-name note: ablation A1 (modules) lives in W10_A2_*, A2 (rank) in W10_A3_* — see the mapping table in docs/W10/README.md.
 # --------------------------------------------------------------------------- #
-T = {  # thư mục train (viết tắt cho gọn)
+T = {  # train folder (abbreviated)
     "B2_vt": "W07_B2_qlora_r16_qwen25vl_vitextvqa_ep1_bf16_L4_seed42",
     "B2_vv": "W07_B2_qlora_r16_qwen25vl_vivqa_ep1_bf16_L4_seed42",
     "C3_vv": "W09_B2_qlora_r16_qwen25vl_vivqa_ep2_bf16_L4_seed42",
@@ -69,7 +69,7 @@ SECTIONS = {
 }
 
 RUNS: List[Dict[str, Any]] = [
-    # ---- ViTextVQA full test (bảng kết quả chính) ----
+    # ---- ViTextVQA full test (main results table) ----
     dict(id="B1", section="vitextvqa_testfull", ref=None, train=None,
          method="Zero-shot Qwen2.5-VL-3B (4-bit)",
          eval="W07_B1_zeroshot_qwen25vl_vitextvqa_testfull_bf16_L4_seed42"),
@@ -143,7 +143,7 @@ RUNS: List[Dict[str, Any]] = [
          eval="W11_SH_eval_qlora_ocr_vietocr_v1_r16_shared_ep1_vivqa_test_bf16_L4_seed42"),
 ]
 
-# Độ ổn định theo seed (test2000): id -> các thư mục eval seed 42/43/44
+# Seed stability (test2000): id -> eval folders for seeds 42/43/44
 SEED_GROUPS = {
     "B2-sub": ["W08_B2sub_eval_qlora_r16_sub8k_ep1_vitextvqa_test2000_bf16_L4_seed42",
                "W09_B2sub_eval_qlora_r16_sub8k_ep1_vitextvqa_test2000_bf16_L4_seed43",
@@ -155,7 +155,7 @@ SEED_GROUPS = {
 
 
 # =============================================================================
-# Đọc + kiểm
+# Read + check
 # =============================================================================
 def _load_json(path: str) -> Any:
     with open(path, encoding="utf-8") as fh:
@@ -168,7 +168,7 @@ def recompute(records: List[Dict[str, Any]]) -> Dict[str, float]:
 
 
 def read_eval(exp_root: str, eval_dir: str) -> Dict[str, Any]:
-    """Số của 1 run eval + kiểm metrics.json == tính lại từ predictions.json."""
+    """Figures of 1 eval run + check metrics.json == recomputed from predictions.json."""
     d = os.path.join(exp_root, eval_dir)
     mj = _load_json(os.path.join(d, "metrics.json"))
     preds = _load_json(os.path.join(d, "predictions.json"))
@@ -176,9 +176,9 @@ def read_eval(exp_root: str, eval_dir: str) -> Dict[str, Any]:
     again = recompute(preds)
     for m in METRICS:
         if m in stored and abs(stored[m] - again[m]) > TOL:
-            raise ValueError(f"{eval_dir}: {m} trong metrics.json = {stored[m]} nhưng tính lại = {again[m]} -> DỪNG, báo Claude")
+            raise ValueError(f"{eval_dir}: {m} in metrics.json = {stored[m]} but recomputed = {again[m]} -> STOP, report for review")
     if meta.get("num_samples") not in (None, len(preds)):
-        raise ValueError(f"{eval_dir}: num_samples {meta.get('num_samples')} != {len(preds)} câu trong predictions.json")
+        raise ValueError(f"{eval_dir}: num_samples {meta.get('num_samples')} != {len(preds)} questions in predictions.json")
     n_multi = sum(1 for r in preds if len(r.get("answers", [])) > 1)
     em_eq_vqa = all(abs(evaluate_predictions([r["prediction"]], [r["answers"]], ["exact_match", "vqa_accuracy"])
                         ["exact_match"] - evaluate_predictions([r["prediction"]], [r["answers"]],
@@ -187,7 +187,7 @@ def read_eval(exp_root: str, eval_dir: str) -> Dict[str, Any]:
     gpus = (meta.get("hardware") or {}).get("gpus_seen") or []
     by_type = {}
     types = sorted({r.get("question_type") or "unknown" for r in preds})
-    if types != ["unknown"]:          # chỉ dataset có nhãn loại câu hỏi sẵn (ViVQA); ViTextVQA = W11 bước 6
+    if types != ["unknown"]:          # only datasets with built-in question-type labels (ViVQA); ViTextVQA = W11 step 6
         for t in types:
             sub = [r for r in preds if (r.get("question_type") or "unknown") == t]
             v = recompute(sub)
@@ -224,11 +224,11 @@ def read_train(exp_root: str, train_dir: Optional[str]) -> Dict[str, Any]:
 
 
 def check_adapter_link(row: Dict[str, Any]) -> None:
-    """Adapter mà run eval nạp phải thuộc đúng run train khai trong RUNS (bắt nhầm dòng)."""
+    """The adapter loaded by an eval run must belong to exactly the train run declared in RUNS (catches row mix-ups)."""
     if row["train_dir"] and row.get("adapter_path") and f"/{row['train_dir']}/" not in row["adapter_path"] + "/":
-        raise ValueError(f"{row['eval_dir']}: adapter {row['adapter_path']} không thuộc run train {row['train_dir']}")
+        raise ValueError(f"{row['eval_dir']}: adapter {row['adapter_path']} does not belong to train run {row['train_dir']}")
     if row["train_dir"] is None and row.get("adapter_path"):
-        raise ValueError(f"{row['eval_dir']}: khai là không train nhưng có adapter {row['adapter_path']}")
+        raise ValueError(f"{row['eval_dir']}: declared as untrained but has adapter {row['adapter_path']}")
 
 
 def build(exp_root: str, runs: List[Dict[str, Any]] = RUNS,
@@ -240,11 +240,11 @@ def build(exp_root: str, runs: List[Dict[str, Any]] = RUNS,
                "train_dir": spec["train"], "ref": spec["ref"], **ev, **read_train(exp_root, spec["train"])}
         check_adapter_link(row)
         rows.append(row)
-    # cùng bảng -> cùng tập câu hỏi (ghép cặp được)
+    # same table -> same question set (pairable)
     for sec in SECTIONS:
         q = [r["qids"] for r in rows if r["section"] == sec]
         if q and any(sorted(x) != sorted(q[0]) for x in q):
-            raise ValueError(f"Bảng {sec}: các run không cùng tập câu hỏi")
+            raise ValueError(f"Table {sec}: the runs do not share the same question set")
     for r in rows:
         if r["ref"]:
             base = next(x for x in rows if x["section"] == r["section"] and x["id"] == r["ref"])
@@ -270,7 +270,7 @@ def build(exp_root: str, runs: List[Dict[str, Any]] = RUNS,
 
 
 # =============================================================================
-# Xuất file
+# Export files
 # =============================================================================
 def _f(x: Any, nd: int = 2, pct: bool = False, sign: bool = False) -> str:
     if x is None or x == "":
@@ -349,7 +349,7 @@ def write_all(res: Dict[str, Any], out_dir: str) -> None:
 
 
 # =============================================================================
-# Selftest (dữ liệu giả, không cần experiments/)
+# Selftest (synthetic data, no experiments/ needed)
 # =============================================================================
 def _selftest() -> None:
     with tempfile.TemporaryDirectory() as td:
@@ -380,20 +380,20 @@ def _selftest() -> None:
         assert abs(r["C1"]["d_em_vs_ref"] - 50.0) < 1e-9
         assert r["C1"]["train_h"] == 2.0 and r["C1"]["lora_targets"] == "q+v"
         assert res["vqa_acc_convention"]["vivqa"] == {"n_multi_gold": 0, "all_vqa_acc_equals_em": True}
-        # metrics.json bị sửa -> phải dừng
+        # metrics.json modified -> must stop
         p = os.path.join(td, "e_ft", "metrics.json")
         mj = json.load(open(p)); mj["metrics"]["exact_match"] = 0.9; json.dump(mj, open(p, "w"))
         try:
             build(td, runs, {})
-            raise AssertionError("không bắt được metrics.json lệch")
+            raise AssertionError("inconsistent metrics.json not caught")
         except ValueError:
             pass
-        # adapter thuộc run train khác -> phải dừng
+        # adapter belongs to another training run -> must stop
         mj["metrics"]["exact_match"] = 0.75; json.dump(mj, open(p, "w"))
         runs[1]["train"] = "t_other"; mk_train("t_other")
         try:
             build(td, runs, {})
-            raise AssertionError("không bắt được adapter sai run train")
+            raise AssertionError("adapter from the wrong train run not caught")
         except ValueError:
             pass
         runs[1]["train"] = "t_ft"
@@ -408,7 +408,7 @@ def main() -> int:
     ap.add_argument("--out", default=os.path.join(REPO_ROOT, "experiments", "W11_full_eval_table"))
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
-    try:                                   # console Windows (cp1252) không in được Δ / tiếng Việt
+    try:                                   # the Windows console (cp1252) cannot print Δ / Vietnamese
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
         pass
@@ -418,7 +418,7 @@ def main() -> int:
     res = build(a.exp_root)
     write_all(res, a.out)
     print(to_markdown(res))
-    print(f"\n✅ {len(res['rows'])} dòng, mọi metrics.json khớp tính lại -> {a.out}")
+    print(f"\n✅ {len(res['rows'])} rows, every metrics.json matches the recomputation -> {a.out}")
     return 0
 
 

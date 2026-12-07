@@ -1,27 +1,27 @@
 """
-ocr_coverage.py — Đo chất lượng OCR cache KHÔNG cần nhãn chữ thật (W08, bước 4).
+ocr_coverage.py — Measures OCR cache quality WITHOUT ground-truth text labels (W08, step 4).
 
-VẤN ĐỀ: ViTextVQA không có nhãn OCR (vị trí + nội dung chữ thật), nên không tính được CER/WER
-của PaddleOCR hay VietOCR. Nhưng điều ta cần biết là: OCR có ĐƯA ĐƯỢC ĐÁP ÁN vào prompt không?
+PROBLEM: ViTextVQA has no OCR labels (position + content of the real text), so CER/WER of PaddleOCR or VietOCR
+cannot be computed. What we need to know, however, is: does OCR BRING THE ANSWER into the prompt?
 
-CHỈ SỐ THAY THẾ (proxy), tính trên câu hỏi, so với đáp án gold:
-  answer_in_ocr        đáp án gold (chuẩn hoá) xuất hiện NGUYÊN CỤM TỪ trong văn bản OCR của ảnh
-                       -> trần trên (upper bound) cho lợi ích của OCR-enhanced prompting.
-  answer_in_ocr_capped như trên nhưng sau khi cắt max_chars (đúng phần thật sự vào prompt)
-                       -> chênh lệch = phần mất do cắt.
-  answer_in_ocr_nodiac như trên nhưng BỎ DẤU cả hai phía
-                       -> chênh với answer_in_ocr = phần OCR "đọc đúng chữ, sai dấu thanh".
-  token_recall         tỉ lệ từ của đáp án có mặt trong tập từ OCR (mềm hơn, bắt trường hợp đọc gần đúng).
-So hai backend trên CÙNG câu hỏi: McNemar exact cho answer_in_ocr (ghép cặp).
+PROXY MEASURES, computed per question against the gold answer:
+  answer_in_ocr        the (normalised) gold answer appears as a WHOLE PHRASE in the image's OCR text
+                       -> upper bound on the benefit of OCR-enhanced prompting.
+  answer_in_ocr_capped as above but after truncation to max_chars (exactly what enters the prompt)
+                       -> the difference = what is lost to truncation.
+  answer_in_ocr_nodiac as above but with diacritics REMOVED on both sides
+                       -> difference from answer_in_ocr = OCR that "reads the letters but gets the tone marks wrong".
+  token_recall         share of answer words present in the OCR word set (softer, catches near-correct readings).
+Two backends are compared on the SAME questions: exact McNemar on answer_in_ocr (paired).
 
-LƯU Ý: đây chỉ là chỉ số CHẨN ĐOÁN. Luật chọn backend chính thức dùng EM của B1 + OCR trên dev300
-(docs/W08/README.md). Chuẩn hoá ở đây KHÔNG map số / bỏ tiền tố "màu" như normalize_vi của EM,
-vì ta tìm đáp án bên trong một đoạn văn bản dài, không so hai chuỗi ngắn.
+NOTE: these are DIAGNOSTIC measures only. The official backend selection rule uses the EM of B1 + OCR on dev300
+(docs/W08/README.md). Normalisation here does NOT map numbers / remove the "màu" prefix as EM's normalize_vi does,
+because we look for the answer inside a long text, not compare two short strings.
 
-Chạy:
+Run:
   python -m src.eval.ocr_coverage --data <dev_subset300_seed42.json> \
       --caches <ocr/paddleocr.json> <ocr/paddledet_vietocr.json> --out <dir>/ocr_coverage.json
-Kiểm thử offline:
+Offline test:
   python -m src.eval.ocr_coverage --selftest
 """
 from __future__ import annotations
@@ -38,20 +38,20 @@ from src.eval.compare_runs import mcnemar_exact_p
 
 
 def norm(text: str) -> str:
-    """NFC, chữ thường, dấu câu -> khoảng trắng, gộp khoảng trắng. GIỮ dấu thanh."""
+    """NFC, lowercase, punctuation -> spaces, collapse whitespace. KEEPS tone marks."""
     text = unicodedata.normalize("NFC", str(text or "")).lower()
     text = re.sub(r"[^\w\s]", " ", text, flags=re.UNICODE)
     return re.sub(r"\s+", " ", text).strip()
 
 
 def strip_diacritics(text: str) -> str:
-    """Bỏ dấu tiếng Việt (kể cả đ -> d)."""
+    """Strip Vietnamese diacritics (including đ -> d)."""
     t = unicodedata.normalize("NFD", text).replace("đ", "d").replace("Đ", "D")
     return unicodedata.normalize("NFC", "".join(ch for ch in t if unicodedata.category(ch) != "Mn"))
 
 
 def contains_phrase(hay: str, needle: str) -> bool:
-    """needle là một CỤM TỪ trọn vẹn trong hay (không khớp nửa từ: 'an' không khớp trong 'bán')."""
+    """needle is a whole PHRASE inside hay (no partial-word match: 'an' does not match inside 'bán')."""
     return bool(needle) and f" {needle} " in f" {hay} "
 
 
@@ -67,7 +67,7 @@ def coverage(records: List[Dict[str, Any]], cache: Dict[str, Any], max_chars: Op
     recalls: List[float] = []
     missing = sorted({str(r["image"]) for r in records if str(r["image"]) not in imgs})
     if missing:
-        raise KeyError(f"{len(missing)} ảnh chưa có trong cache {cache.get('backend')}, vd {missing[:3]}")
+        raise KeyError(f"{len(missing)} images are not in the {cache.get('backend')} cache yet, e.g. {missing[:3]}")
     for r in records:
         e = imgs[str(r["image"])]
         full = norm(" ".join(ln["text"] for ln in e.get("lines", [])))
@@ -130,7 +130,7 @@ def _print_table(out: Dict[str, Any]) -> None:
         print(" | ".join(str(b.get(k)) for k, _ in cols))
     if "paired_answer_in_ocr" in out:
         p = out["paired_answer_in_ocr"]
-        print(f"Ghép cặp: chỉ {p['a']} có đáp án = {p['only_a']} | chỉ {p['b']} = {p['only_b']} | McNemar p = {p['mcnemar_p']:.3g}")
+        print(f"Paired: only {p['a']} contains the answer = {p['only_a']} | only {p['b']} = {p['only_b']} | McNemar p = {p['mcnemar_p']:.3g}")
 
 
 def _selftest() -> None:
@@ -150,9 +150,9 @@ def _selftest() -> None:
     a = cache("A", {"1.jpg": ["VINMART", "siêu thị"], "2.jpg": ["Ha Noi"], "3.jpg": ["x" * 700, "khai trương"], "4.jpg": []})
     b = cache("B", {"1.jpg": ["vinmart"], "2.jpg": ["Hà Nội"], "3.jpg": ["khai trương"], "4.jpg": ["giảm 50%"]})
     ra = coverage(recs, a, 600)
-    assert ra["answer_in_ocr_pct"] == 50.0, ra            # q1 (hoa/thường) + q3; q2 sai dấu; q4 không có chữ
-    assert ra["answer_in_ocr_capped_pct"] == 25.0, ra     # q3 bị cắt mất (dòng 700 ký tự đứng trước)
-    assert ra["answer_in_ocr_nodiac_pct"] == 75.0, ra     # bỏ dấu -> q2 khớp
+    assert ra["answer_in_ocr_pct"] == 50.0, ra            # q1 (upper/lower case) + q3; q2 wrong diacritics; q4 has no text
+    assert ra["answer_in_ocr_capped_pct"] == 25.0, ra     # q3 is cut off (a 700-character line comes first)
+    assert ra["answer_in_ocr_nodiac_pct"] == 75.0, ra     # diacritics removed -> q2 matches
     assert ra["pct_images_with_text"] == 75.0 and ra["sec_per_image_cache"] == 0.5
     with tempfile.TemporaryDirectory() as td:
         pa, pb = os.path.join(td, "A.json"), os.path.join(td, "B.json")
@@ -164,25 +164,25 @@ def _selftest() -> None:
         assert "_hits" not in out["backends"][0]
         try:
             coverage(recs + [{"question_id": "q5", "image": "9.jpg", "answers": ["a"]}], a, 600)
-            raise AssertionError("không chặn ảnh thiếu trong cache")
+            raise AssertionError("image missing from the cache not blocked")
         except KeyError:
             pass
     print("ocr_coverage SELFTEST OK")
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Chỉ số thay thế chất lượng OCR cache (đáp án có trong OCR không)")
-    ap.add_argument("--data", nargs="+", help="File dữ liệu (json) — gộp lại")
-    ap.add_argument("--caches", nargs="+", help="1 hoặc 2 OCR cache để so")
+    ap = argparse.ArgumentParser(description="Proxy metric of OCR cache quality (is the answer in the OCR?)")
+    ap.add_argument("--data", nargs="+", help="Data files (json) — merged")
+    ap.add_argument("--caches", nargs="+", help="1 or 2 OCR caches to compare")
     ap.add_argument("--max_chars", type=int, default=OCR_DEFAULTS["max_chars"])
-    ap.add_argument("--out", default=None, help="Ghi kết quả JSON ra file này")
+    ap.add_argument("--out", default=None, help="Write the JSON result to this file")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
         _selftest()
         return
     if not a.data or not a.caches:
-        ap.error("cần --data và --caches")
+        ap.error("--data and --caches are required")
     recs: List[Dict[str, Any]] = []
     for f in a.data:
         with open(f, encoding="utf-8") as fp:

@@ -1,21 +1,21 @@
 """
-b3full.py — Áp LUẬT KẾT LUẬN ghi trước (docs/W10/README.md, "Luật B3-full") cho OCR-aware QLoRA trên TOÀN BỘ train.
+b3full.py — Applies the pre-registered DECISION RULE (docs/W10/README.md, "B3-full rule") to OCR-aware QLoRA trained on the WHOLE training set.
 
-Vấn đề: W09 cho thấy B3 (QLoRA + OCR, 8.000 câu = 23% train) thắng B2-sub (cùng 8.000 câu, không OCR) có ý nghĩa,
-nhưng vẫn THẤP hơn B2 (QLoRA không OCR, 100% train) 1,16 điểm EM trên full test. Câu hỏi còn mở: khi ĐỦ dữ liệu,
-train cùng OCR có còn giúp không? Run B3-full = công thức B3 y hệt, chỉ đổi tập con 8k -> toàn bộ train.
+Problem: W09 showed that B3 (QLoRA + OCR, 8,000 questions = 23% of train) significantly beats B2-sub (same 8,000 questions, no OCR),
+but is still 1.16 EM points BELOW B2 (QLoRA without OCR, 100% of train) on the full test set. Open question: with ENOUGH data,
+does training with OCR still help? Run B3-full = exactly the B3 recipe, only the 8k subset -> the whole training set.
 
-Đầu vào: predictions.json (full test 10.028 câu) của 4 run, cùng tập câu hỏi:
-    B2sub (23%, không OCR) · B3 (23%, OCR) · B2 (100%, không OCR, W07) · B3full (100%, OCR, W10)
-Đầu ra:
-    1. So sánh chính B2 -> B3full (McNemar exact trên EM, ΔANLS + CI95 bootstrap) + kết luận theo luật.
-    2. B3full so với ViTextBLIP-2 (Table 6, Nguyen et al., ESWA 2025): "cao hơn" chỉ khi cận dưới CI95 > số công bố.
-    3. CHỈ BÁO CÁO: bảng 2×2 lượng dữ liệu × OCR, 4 hiệu ứng đơn và tương tác theo câu
-       d_i = (B3full_i − B2_i) − (B3_i − B2sub_i)  (lợi ích của OCR thay đổi bao nhiêu khi tăng dữ liệu 23% -> 100%).
+Input: predictions.json (full test, 10,028 questions) of 4 runs on the same question set:
+    B2sub (23%, no OCR) · B3 (23%, OCR) · B2 (100%, no OCR, W07) · B3full (100%, OCR, W10)
+Output:
+    1. Main comparison B2 -> B3full (exact McNemar on EM, ΔANLS + bootstrap CI95) + conclusion by the rule.
+    2. B3full vs ViTextBLIP-2 (Table 6, Nguyen et al., ESWA 2025): "higher" only if the lower CI95 bound > the published number.
+    3. REPORTED ONLY: 2×2 table of data amount × OCR, the 4 simple effects and the per-question interaction
+       d_i = (B3full_i − B2_i) − (B3_i − B2sub_i)  (how much the OCR gain changes when data grows from 23% -> 100%).
 
-Chạy:
+Run:
     python -m src.eval.b3full --b2sub <run> --b3 <run> --b2 <run> --b3full <run> --out <dir>/b3full_summary.json
-Kiểm thử offline:
+Offline test:
     python -m src.eval.b3full --selftest
 """
 from __future__ import annotations
@@ -38,7 +38,7 @@ ALPHA = 0.05
 RUNS = ("B2sub", "B3", "B2", "B3full")
 DESC = {"B2sub": "23% train · không OCR", "B3": "23% train · OCR",
         "B2": "100% train · không OCR (W07)", "B3full": "100% train · OCR (W10)"}
-EFFECTS = {  # tên: (A, B, ý nghĩa)
+EFFECTS = {  # name: (A, B, meaning)
     "ocr_at_23pct": ("B2sub", "B3", "OCR-aware, 23% dữ liệu (W09)"),
     "ocr_at_100pct": ("B2", "B3full", "OCR-aware, 100% dữ liệu — SO SÁNH CHÍNH"),
     "data_without_ocr": ("B2sub", "B2", "thêm dữ liệu 23% -> 100%, không OCR"),
@@ -48,7 +48,7 @@ VERDICTS = ("OCR-AWARE VƯỢT B2 KHI ĐỦ DỮ LIỆU", "OCR-AWARE KÉM B2 KHI
 
 
 def verdict_main(e: Dict[str, Any], alpha: float = ALPHA) -> str:
-    """e = hiệu ứng B2 -> B3full (paired_effect)."""
+    """e = effect of B2 -> B3full (paired_effect)."""
     if e["p_value"] < alpha and e["em_diff"] > 0:
         return VERDICTS[0]
     if e["p_value"] < alpha and e["em_diff"] < 0:
@@ -57,15 +57,15 @@ def verdict_main(e: Dict[str, Any], alpha: float = ALPHA) -> str:
 
 
 def align(records: Dict[str, List[Dict[str, Any]]]) -> Dict[str, List[Dict[str, Any]]]:
-    """Sắp 4 run theo cùng thứ tự question_id. Khác tập câu hỏi -> lỗi (không ghép cặp được)."""
+    """Sort 4 runs in the same question_id order. Different question sets -> error (cannot be paired)."""
     ref = [r["question_id"] for r in records[RUNS[0]]]
     if len(set(ref)) != len(ref):
-        raise ValueError("question_id trùng lặp")
+        raise ValueError("duplicate question_id")
     out = {}
     for k in RUNS:
         by_id = {r["question_id"]: r for r in records[k]}
         if set(by_id) != set(ref) or len(by_id) != len(records[k]):
-            raise ValueError(f"{k} không cùng tập câu hỏi với {RUNS[0]}")
+            raise ValueError(f"{k} does not share the question set of {RUNS[0]}")
         out[k] = [by_id[q] for q in ref]
     return out
 
@@ -96,16 +96,16 @@ def analyze(records: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
 def print_summary(s: Dict[str, Any]) -> None:
     c = s["cells"]
     print(f"n = {s['n']} (full test)")
-    print(f"{'':16s}{'không OCR':>16s}{'có OCR':>16s}")
+    print(f"{'':16s}{'no OCR':>16s}{'with OCR':>16s}")
     for lab, (a, b) in (("23% train", ("B2sub", "B3")), ("100% train", ("B2", "B3full"))):
         print(f"{lab:16s}{'EM ' + format(100 * c[a]['em'], '.2f'):>16s}{'EM ' + format(100 * c[b]['em'], '.2f'):>16s}")
     for e in s["effects"].values():
         print(f"{e['meaning']:42s} {e['from']}->{e['to']} EM {100 * e['em_a']:.2f}->{100 * e['em_b']:.2f} "
-              f"({100 * e['em_diff']:+.2f}đ) | {e['n_only_a']}/{e['n_only_b']} p={e['p_value']:.3g} | "
+              f"({100 * e['em_diff']:+.2f}pt) | {e['n_only_a']}/{e['n_only_b']} p={e['p_value']:.3g} | "
               f"ΔANLS {e['anls_diff']:+.4f} [{e['anls_ci95'][0]:+.4f}; {e['anls_ci95'][1]:+.4f}]")
     for m, it in s["interaction_report_only"].items():
-        print(f"Tương tác dữ liệu × OCR ({m}, chỉ báo cáo): {it['mean']:+.4f} CI95 [{it['ci95'][0]:+.4f}; {it['ci95'][1]:+.4f}]")
-    print(f"➜ KẾT LUẬN THEO LUẬT (B2 -> B3full): {s['verdict_main']}")
+        print(f"Data × OCR interaction ({m}, reported only): {it['mean']:+.4f} CI95 [{it['ci95'][0]:+.4f}; {it['ci95'][1]:+.4f}]")
+    print(f"➜ CONCLUSION UNDER THE RULE (B2 -> B3full): {s['verdict_main']}")
 
 
 def _selftest() -> None:
@@ -114,24 +114,24 @@ def _selftest() -> None:
                 for i, c in enumerate(correct)]
     n = 400
     base = [1 if i % 2 == 0 else 0 for i in range(n)]                    # 50%
-    plus = [1 if (i % 2 == 0 or i % 10 == 1) else 0 for i in range(n)]     # +10 điểm (chỉ thêm câu đúng)
-    minus = [1 if (i % 2 == 0 and i % 10 != 0) else 0 for i in range(n)]  # −10 điểm
+    plus = [1 if (i % 2 == 0 or i % 10 == 1) else 0 for i in range(n)]     # +10 points (only correct answers added)
+    minus = [1 if (i % 2 == 0 and i % 10 != 0) else 0 for i in range(n)]  # −10 points
     same = list(base)
-    # thắng / thua / ngang có ý nghĩa
+    # significant win / loss / tie
     s = analyze({"B2sub": recs(base), "B3": recs(plus), "B2": recs(base), "B3full": recs(plus)})
     assert s["verdict_main"] == VERDICTS[0], s["verdict_main"]
-    assert abs(s["interaction_report_only"]["exact_match"]["mean"]) < 1e-12           # cùng lợi ích ở 2 mức dữ liệu
+    assert abs(s["interaction_report_only"]["exact_match"]["mean"]) < 1e-12           # same gain at 2 data sizes
     assert analyze({"B2sub": recs(base), "B3": recs(plus), "B2": recs(base), "B3full": recs(minus)})["verdict_main"] == VERDICTS[1]
     s = analyze({"B2sub": recs(base), "B3": recs(plus), "B2": recs(base), "B3full": recs(same)})
     assert s["verdict_main"] == VERDICTS[2]
-    assert abs(s["interaction_report_only"]["exact_match"]["mean"] + 0.10) < 1e-12    # lợi ích OCR mất đi khi đủ dữ liệu
+    assert abs(s["interaction_report_only"]["exact_match"]["mean"] + 0.10) < 1e-12    # the OCR gain disappears with enough data
     assert s["effects"]["ocr_at_23pct"]["n_only_b"] == 40 and s["effects"]["ocr_at_23pct"]["n_only_a"] == 0
-    # thứ tự câu hỏi khác nhau vẫn ghép đúng; khác tập câu hỏi -> lỗi
+    # different question order still pairs correctly; different question set -> error
     shuffled = list(reversed(recs(plus)))
     assert analyze({"B2sub": recs(base), "B3": shuffled, "B2": recs(base), "B3full": recs(plus)})["cells"]["B3"]["em"] == 0.6
     try:
         analyze({"B2sub": recs(base), "B3": recs(plus)[:-1], "B2": recs(base), "B3full": recs(plus)})
-        raise AssertionError("không chặn khác tập câu hỏi")
+        raise AssertionError("different question set not blocked")
     except ValueError:
         pass
     print("b3full rules OK")
@@ -139,9 +139,9 @@ def _selftest() -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Kết luận B3-full theo luật ghi trước (W10).")
+    ap = argparse.ArgumentParser(description="B3-full conclusion under the pre-registered rule (W10).")
     for k in RUNS:
-        ap.add_argument(f"--{k.lower()}", help=f"thư mục run eval full test: {DESC[k]}")
+        ap.add_argument(f"--{k.lower()}", help=f"full-test eval run folder: {DESC[k]}")
     ap.add_argument("--out", default=None)
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()

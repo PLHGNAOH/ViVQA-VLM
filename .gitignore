@@ -1,4 +1,4 @@
-﻿__pycache__/
+__pycache__/
 *.pyc
 
 /data/
@@ -18,30 +18,36 @@ Thumbs.db
 _archive/
 hand_off_to_claude.md
 
-# ảnh + cheat sheet demo bảo vệ (local only; không đẩy lên git)
+# demo images and the defence cheat sheet (local only)
 /demo_images/
 
-# file ghi âm, sổ học tập cá nhân, link riêng (không đưa lên repo public)
+# recordings, personal study notes and private links (not for the public repository)
 *.m4a
-docs/notes/QA_Learning_Log.md
+docs/notes/
 docs/W03/link_presentation.txt
 
-# checklist Review123 (link Drive + thong tin nhom), link Drive, transcript tho Review 1
+# Review123 checklist (Drive link and team details), self-assessment form, Drive links, raw Review 1 transcript
 docs/00_admin/AI_Capstone_Review123_GFA26AI35.xlsx
 docs/00_admin/26FA_GFA26AI35_FA26AI29*.docx
 docs/00_admin/link_drive_review123.txt
+docs/00_admin/defense_notices/
 docs/W03/Review1_transcript_ASR_raw.txt
 
-# file khoá tạm của Office/WPS khi đang mở tài liệu
-~$*
-docs/00_admin/AI_setup/handoffs/
+# personal workspace and editor-assistant settings (local only)
+docs/00_admin/AI_setup/
+docs/master_instruction.md
+.cursor/
+.github/workflows/ai_context.yml
 
-# gói nộp EduNext — local only
+# temporary lock files of Office/WPS while a document is open
+~$*
+
+# EduNext submission bundle (local only)
 /submission_edunext/
 
-# cache Gradio của demo local
+# Gradio cache of the local demo
 /.gradio/
-# gói gửi nhóm — local only
+# team package (local only)
 /team_package/
-# deck bảo vệ — local only (bản chính ở submission_edunext/02_Slides)
+# defence deck (local only; the submitted copy is in submission_edunext/)
 /docs/04_slides/*.pptx

@@ -1,87 +1,71 @@
-# `src/` — Kiến trúc code ViVQA-VLM (Bước 1: Skeleton)
+# `src/` — ViVQA-VLM code architecture
 
-> Tài liệu này dành cho **Leader giải thích cho các thành viên**. Nó mô tả *tại sao*
-> code được tổ chức như vậy và mỗi module khớp yêu cầu nào trong PDF capstone.
+> This document explains *why* the code is organised this way and which requirement of the capstone brief each module satisfies.
 
-## Nguyên tắc thiết kế cốt lõi
+## Core design principle
 
-**Tách bạch 3 trục để chạy ablation "cùng điều kiện" như PDF đòi hỏi:**
+**Three independent axes, so that ablations run "under identical conditions" as the brief requires:**
 
-1. **Model** (`models/vlm_loader.py`) — nạp VLM + gắn LoRA. *Cố định* giữa các ablation.
-2. **Input/Prompt** (`prompting/builder.py`) — mọi biến thể OCR/RAG/prompt nằm ở đây.
-3. **Đo lường** (`eval/metrics.py`) — EM / VQA-Acc / ANLS, độc lập model.
+1. **Model** (`models/vlm_loader.py`, `adaptation/train_qlora.py`) — loads the VLM + attaches LoRA. *Fixed* across ablations.
+2. **Input/Prompt** (`prompting/builder.py`) — every prompt / OCR variant lives here.
+3. **Measurement** (`eval/metrics.py`) — EM / VQA-Acc / ANLS, independent of the model.
 
-Nhờ tách vậy, một dòng trong bảng ablation = đổi `mode` trong config, **không sửa code model**.
+Thanks to this separation, one row of an ablation table = changing `mode` (or one command-line flag), **without editing model code**.
 
-## Bản đồ module → yêu cầu PDF
+## Module → brief requirement map
 
-| File | Vai trò | Thỏa yêu cầu PDF |
-|------|---------|------------------|
-| `models/vlm_loader.py` | Nạp Qwen2.5-VL 4-bit + LoRA; in % param trainable | Baseline Requirement + **Training Constraint (PEFT-only)** |
-| `eval/metrics.py` | EM, VQA Accuracy, ANLS (+ tách theo question type) | **Primary metrics** + Error analysis |
-| `prompting/builder.py` | Prompt zero-shot / prompt-opt / +OCR / +RAG | **Ablation study** (OCR/RAG) |
-| `configs/qwen_lora.yaml` | Mọi siêu tham số 1 run | **Reproducibility package** (config + seed + log) |
+| File | Role | Brief requirement satisfied |
+|------|------|------------------|
+| `models/vlm_loader.py`, `adaptation/train_qlora.py` | Loads Qwen2.5-VL in 4-bit + LoRA; prints the % of trainable parameters | Baseline requirement + **training constraint (PEFT-only)** |
+| `eval/metrics.py` | EM, VQA Accuracy, ANLS (+ breakdown by question type) | **Primary metrics** + error analysis |
+| `prompting/builder.py` | Zero-shot / optimised / OCR-aware / few-shot prompts | **Ablation study** (OCR) |
+| `configs/qwen_lora.yaml` | Every hyper-parameter of a run | **Reproducibility package** (config + seed + log) |
+| `data/` | Dataset preparation, OCR cache, EXIF audit, split-leakage check | Data protocol + OCR |
+| `eval/` | Evaluation runner, paired tests, ablations, POPE-vi, error analysis | Ablation + error + hallucination analysis |
+| `prototype/` | Gradio demo + command-line inference | Final deliverable (demo) |
 
-## Trạng thái
+## Status (final)
 
-**Bước 1 (skeleton) — xong:**
-- [x] `models/vlm_loader.py` — loader QLoRA
-- [x] `eval/metrics.py` — 3 metric chính (test offline OK)
-- [x] `prompting/builder.py` — prompt builder (test offline OK)
-- [x] `configs/qwen_lora.yaml` — config trung tâm
+All modules are complete; see `docs/REPRODUCE.md` for the commands and notebooks that produced every official number. The early scaffold plans (`train/train_lora.py`, `app/gradio_app.py`) were implemented as `adaptation/train_qlora.py` and `prototype/app.py`. Retrieval-augmented generation (RAG) was listed as optional in the brief and was **not** used in the final system.
 
-**Bước 2 (zero-shot baseline) — xong:**
-- [x] `data/vivqa_dataset.py` — loader ViVQA/ViTextVQA → schema chuẩn (test offline OK)
-- [x] `eval/run_eval.py` — runner eval + experiment-log (test offline OK)
-- [x] `notebooks/01_zeroshot_baseline.ipynb` — notebook Colab chạy thật
+## Running the OCR ablation (W08)
 
-**Bước 3 (OCR cache) — xong:**
-- [x] `data/ocr.py` — engine PaddleOCR/VietOCR + cache có resume (test offline OK)
-- [x] mục `data.ocr` trong `configs/qwen_lora.yaml`
-
-**Còn lại:**
-- [ ] `train/train_lora.py` — vòng huấn luyện PEFT (LoRA/QLoRA)
-- [ ] `app/gradio_app.py` — web prototype (tuần 14–15)
-
-## Chạy ablation OCR (W08)
-
-OCR chạy ở **phiên Colab riêng**, một lần, ra cache `<drive>/data/<dataset>/ocr/<backend>.json`.
-Mọi run (eval lẫn train) chỉ tra cache -> cùng đầu vào OCR cho baseline và cải tiến.
+OCR runs in a **separate Colab session**, once, producing the cache `<drive>/data/<dataset>/ocr/<backend>.json`.
+Every run (eval and train) only looks up the cache -> the baseline and the improvement receive the same OCR input.
 
 ```bash
-# 1) Phiên OCR riêng: pip install paddlepaddle(-gpu) paddleocr   (PaddleOCR 3.x)
+# 1) Separate OCR session: pip install paddlepaddle(-gpu) paddleocr   (PaddleOCR 3.x)
 #    VietOCR (backend paddledet_vietocr): pip install --no-deps vietocr && pip install gdown einops
 python -m src.data.ocr --dataset vitextvqa_official --backend paddleocr --device gpu \
-    --files dev_subset300_seed42.json --limit_images 100     # đo tốc độ trước, rồi bỏ --limit_images
-# 2) Eval có OCR (phiên VLM bình thường, không cần thư viện OCR):
+    --files dev_subset300_seed42.json --limit_images 100     # measure the speed first, then drop --limit_images
+# 2) Eval with OCR (normal VLM session, no OCR libraries needed):
 python -m src.eval.run_baseline --dataset vitextvqa_official --run_name <run> --mode ocr --ocr_backend paddleocr
-# 3) Train có OCR (B3):
-python -m src.adaptation.train_qlora --dataset vitextvqa_official --data_file <tập con> --run_name <run> \
+# 3) Training with OCR (B3):
+python -m src.adaptation.train_qlora --dataset vitextvqa_official --data_file <subset> --run_name <run> \
     --epochs 1 --mode ocr --ocr_backend paddleocr
 ```
 
-Prompt chế độ `ocr` = prompt zero-shot + đúng **một** dòng OCR đặt trước câu hỏi (ảnh không có chữ -> trùng
-hệt zero-shot). Train và eval dựng prompt bằng cùng một hàm `src.prompting.builder.prompt_for_sample`.
-Thiết lập OCR (backend, model OCR, template, `max_chars`, `min_conf`, sha256 phần cache dùng) nằm trong
-`run_signature.json` -> đổi bất kỳ thứ gì cũng là run mới.
+The `ocr` prompt = the zero-shot prompt + exactly **one** OCR line placed before the question (an image without text -> identical
+to zero-shot). Training and evaluation build the prompt with the same function `src.prompting.builder.prompt_for_sample`.
+The OCR settings (backend, OCR model, template, `max_chars`, `min_conf`, sha256 of the cache part used) are stored in
+`run_signature.json` -> changing any of them makes a new run. The final frozen configuration is PaddleOCR detection + VietOCR recognition (`paddledet_vietocr`, template v1, 600 characters).
 
-## Chạy thử offline (không cần GPU)
+## Offline smoke tests (no GPU needed)
 
 ```bash
-# Kiểm tra logic metric (EM/VQA-Acc/ANLS)
+# Check the metric logic (EM/VQA-Acc/ANLS)
 python -m src.eval.metrics
 
-# Xem prompt sinh ra ở từng chế độ ablation
+# Show the prompt generated in each ablation mode
 python -m src.prompting.builder
 
-# Kiểm tra config hợp lệ (không tải model)
+# Check that the config is valid (does not download the model)
 python -m src.models.vlm_loader configs/qwen_lora.yaml
 ```
 
-## Phụ thuộc (cài trên Colab/Kaggle ở Bước 2)
+## Dependencies (installed on Colab)
 
 ```
-torch  transformers>=4.49  peft  bitsandbytes  accelerate  pyyaml  qwen-vl-utils
+torch  transformers  peft  bitsandbytes  accelerate  pyyaml  qwen-vl-utils
 ```
-> `bitsandbytes` chỉ chạy trên Linux + GPU (Colab/Kaggle) — KHÔNG cài được trên máy CPU/Windows.
-> Vì vậy 3 lệnh smoke-test ở trên được thiết kế để chạy được **không cần** các gói nặng này.
+> `bitsandbytes` (4-bit) needs an NVIDIA GPU (Colab, or the Windows laptop described in `prototype/README.md`). The three smoke-test commands above are designed to run **without** these heavy packages. Exact versions: `requirements-colab.txt`.

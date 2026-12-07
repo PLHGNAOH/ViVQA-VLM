@@ -41,19 +41,24 @@ với 79,3 công bố, chênh $+0{,}3$ điểm. Đường suy luận của nhóm
 10,9~GB xuống 2,5~GB (giảm 77\%).
 
 \begin{table}[htbp]
-\caption{Tái lập Qwen2.5-VL-3B-Instruct trên TextVQA val (5.000 câu)}
+\caption{Tái lập Qwen2.5-VL-3B-Instruct trên TextVQA val (5.000 câu, một GPU L4 24~GB)}
 \label{tab:res-r0}
 \centering
 \small
-\begin{tabular}{p{0.45\textwidth}rr}
+\begin{tabular}{p{0.58\textwidth}rr}
 \toprule
 \textbf{Cấu hình} & \textbf{VQA-Acc} & \textbf{VRAM suy luận} \\
 \midrule
 Báo cáo gốc~\cite{bai2025qwen25vl} & 79,3 & --- \\
-R0: nhóm chạy lại, cấu hình gốc (bf16) & 79,60 & 10,9 GB \\
-R0b: cấu hình tiết kiệm (4-bit, $\leq$ 512 token ảnh) & 75,21 & 2,5 GB \\
+R0: nhóm chạy lại, cấu hình gốc (bf16); chạy một lần, chỉ để kiểm tra số công bố & 79,60 & 10,9 GB \\
+R0b: cấu hình tiết kiệm (4-bit, $\leq$ 512 token ảnh); dùng cho mọi thí nghiệm sau & 75,21 & 2,5 GB \\
 \bottomrule
 \end{tabular}
+
+\smallskip
+\parbox{0.92\textwidth}{\footnotesize VRAM suy luận là bộ nhớ GPU đỉnh khi đánh giá. R0 cần
+10,9~GB vì nạp mô hình gốc ở bf16; mọi thí nghiệm khác nạp mô hình ở 4-bit như R0b. VRAM khi
+huấn luyện của các mô hình chính thức (tối đa 8,38~GB) nằm ở Bảng~\ref{tab:res-cost}.}
 \end{table}
 
 \subsection{Zero-shot trên dữ liệu tiếng Việt (B1)}
@@ -103,6 +108,31 @@ OCR vào prompt khi suy luận không cải thiện có ý nghĩa
 (mục~\ref{sec:res-promptonly}). (iii) Một VLM lớn hơn, Qwen2-VL-7B~\cite{wang2024qwen2vl},
 ở chế độ zero-shot chỉ đạt EM 16,7 trên test2000 (cấu hình của bài báo tham chiếu; 16,2 với cấu hình B1), chủ yếu vì trả lời dài. Không
 cách nào trong số này sửa được vấn đề định dạng, nên cần huấn luyện.
+
+Bảng~\ref{tab:res-compare} tập hợp mọi mô hình đối chứng trên cùng các tập test, cùng mẫu
+prompt, cùng cách chuẩn hoá đáp án và cùng thước đo. Kết quả tốt nhất đã công bố trên toàn
+bộ tập test ViTextVQA được so sánh ở Mục~\ref{sec:res-ocr}.
+
+\begin{table}[htbp]
+\caption{Các mô hình đối chứng theo cùng một giao thức đánh giá (EM / ANLS)}
+\label{tab:res-compare}
+\centering
+\small
+\begin{tabular}{p{0.46\textwidth}rrrr}
+\toprule
+ & \multicolumn{2}{c}{\textbf{ViTextVQA test2000}} & \multicolumn{2}{c}{\textbf{ViVQA test}} \\
+\textbf{Mô hình} & \textbf{EM} & \textbf{ANLS} & \textbf{EM} & \textbf{ANLS} \\
+\midrule
+Qwen2-VL-7B, zero-shot (cấu hình của bài báo tham chiếu) & 16,70 & 29,94 & --- & --- \\
+Qwen2.5-VL-3B, zero-shot, prompt 5-shot (FS5) & 27,60 & 46,20 & 20,03 & 24,78 \\
+Qwen2.5-VL-3B, zero-shot (B1) & 28,80 & 47,53 & 22,09 & 28,61 \\
+Qwen2.5-VL-3B, zero-shot + dòng OCR trong prompt & 29,35 & 48,02 & --- & --- \\
+QLoRA không OCR (B2 trên ViTextVQA, C3 trên ViVQA) & 49,70 & 71,91 & 76,64 & 78,03 \\
+QLoRA không huấn luyện với OCR, thêm dòng OCR khi suy luận & 50,70 & 72,14 & --- & --- \\
+QLoRA nhận biết OCR, adapter dùng chung cho hai tập (SH) & 49,50 & 71,12 & 73,51 & 75,45 \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 %********************************** Mục 6.2 ************************************
 \section{QLoRA}
@@ -432,9 +462,12 @@ nhất là câu cần suy ra từ chữ thay vì chép lại chữ: sản phẩm
 \section{Chi phí tính toán}
 \label{sec:res-cost}
 
-Bảng~\ref{tab:res-cost} tổng hợp chi phí của các lần huấn luyện. Mọi lần chạy dùng
-một GPU L4 24~GB và có VRAM đỉnh không quá 8,4~GB, tức chạy được trên Colab Pro,
-đúng ràng buộc hiệu quả của đề tài. Mô hình chính thức cho ViTextVQA (B3-full) cần
+Bảng~\ref{tab:res-cost} tổng hợp chi phí của các lần huấn luyện chính thức. Mỗi lần
+chạy dùng một GPU L4 24~GB và có VRAM đỉnh không quá 8,38~GB, tức chạy được trên Colab
+Pro, đúng ràng buộc hiệu quả của đề tài. Hai phép đo ngoài bảng này cần nhiều bộ nhớ
+hơn: lần tái lập mô hình gốc ở bf16 (10,9~GB khi suy luận, Bảng~\ref{tab:res-r0}) và
+thử nghiệm 1.280 token ảnh (10,84~GB khi huấn luyện, Bảng~\ref{tab:met-res}); mô hình
+chính thức không dùng cấu hình nào trong hai cấu hình đó. Mô hình chính thức cho ViTextVQA (B3-full) cần
 12,75 giờ huấn luyện và khoảng 1 giây suy luận mỗi câu.
 
 \begin{table}[htbp]

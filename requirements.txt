@@ -1,18 +1,18 @@
 # pin dependencies here
 
-# prepare_vivqa.py (tải + chuẩn bị dataset ViVQA)
+# prepare_vivqa.py (download + prepare the ViVQA dataset)
 pandas
 requests
 tqdm
 
-# prepare_vitextvqa.py (tải ViTextVQA chính thức từ HF, gated)
+# prepare_vitextvqa.py (download the official ViTextVQA from HF, gated)
 huggingface_hub
 
-# đọc configs/*.yaml (run_baseline.py, notebook)
+# read configs/*.yaml (run_baseline.py, notebooks)
 pyyaml
 
-# make_audit_sheet.py (bảng duyệt tay W07)
+# make_audit_sheet.py (W07 manual review sheet)
 openpyxl
 
-# src/prototype/app.py (giao diện prototype W13)
+# src/prototype/app.py (W13 prototype interface)
 gradio==6.31.0

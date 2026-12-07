@@ -1,20 +1,20 @@
 """
-infer.py — Script suy luận dòng lệnh (không cần giao diện) cho hệ thống ViVQA-VLM đã đánh giá (W14, bước 5).
+infer.py — Command-line inference script (no interface needed) for the evaluated ViVQA-VLM system (W14, step 5).
 
-Vấn đề: gói tái lập (master §10) cần một "inference script" chạy được mà không phải mở giao diện Gradio.
-Script này dùng ĐÚNG đường của prototype đã kiểm (R-PAR, R-OCR v2, R-LIVE v2):
-    prepare_image (xoay EXIF, ngưỡng 6.000 px) -> OCR ở tiến trình riêng (PaddleOCR + VietOCR, engine = cache)
-    -> Backend.ask (Qwen2.5-VL-3B 4-bit + adapter SH, ngưỡng τ* cho câu có/không, mức tin cậy).
-Kết quả in ra JSON (một dòng / câu hỏi), có thể ghi file.
+Problem: the reproducibility package (master §10) needs an "inference script" that runs without opening the Gradio interface.
+This script uses EXACTLY the verified prototype path (R-PAR, R-OCR v2, R-LIVE v2):
+    prepare_image (EXIF rotation, 6,000 px threshold) -> OCR in a separate process (PaddleOCR + VietOCR, engine = cache)
+    -> Backend.ask (Qwen2.5-VL-3B 4-bit + SH adapter, threshold τ* for yes/no questions, confidence level).
+The result is printed as JSON (one line per question) and can be written to a file.
 
-Chạy (Colab L4, sau khi cài thư viện như notebook 28 mục 2):
+Run (Colab L4, after installing the libraries as in notebook 28 section 2):
     python -m src.prototype.infer --adapter <…/W11_SH_…/epoch_1> --image anh.jpg \
         --question "cửa hàng này tên là gì?" --question "trong ảnh có xe máy không?" [--out ketqua.jsonl]
-    # adapter + sha256 kiểm theo configs/official_models.json (mặc định: kiểm SH):
+    # adapter + sha256 checked against configs/official_models.json (default: SH):
     python -m src.prototype.infer --official sh --drive_root /content/drive/MyDrive/ViVQA-VLM --image … --question …
-Thử không cần GPU (backend giả, cùng đường xử lý ảnh + định dạng đầu ra):
+Try without a GPU (fake backend, same image processing path + output format):
     python -m src.prototype.infer --mock --image anh.jpg --question "…"
-Kiểm thử offline:
+Offline test:
     python -m src.prototype.infer --selftest
 """
 from __future__ import annotations
@@ -33,21 +33,21 @@ OUT_KEYS = ("answer", "mode", "level", "confidence", "ocr_texts", "sec_ocr", "se
 
 
 def official_adapter(model_id: str, drive_root: str, manifest_path: Optional[str] = None) -> Dict[str, str]:
-    """Đường dẫn + sha256 adapter của model chính thức (configs/official_models.json)."""
+    """Path + adapter sha256 of the official model (configs/official_models.json)."""
     with open(manifest_path or os.path.join(REPO_ROOT, MANIFEST_REL), encoding="utf-8") as f:
         man = json.load(f)
     m = {x["id"]: x for x in man["models"]}.get(model_id)
     if m is None:
-        raise SystemExit(f"Không có model '{model_id}' trong manifest (có: {[x['id'] for x in man['models']]})")
+        raise SystemExit(f"No model '{model_id}' in the manifest (available: {[x['id'] for x in man['models']]})")
     if not m.get("adapter"):
-        raise SystemExit(f"'{model_id}' là zero-shot, không có adapter -> dùng src.eval.run_baseline")
-    # drive_path trong manifest luôn dùng "/" -> tách ra rồi nối bằng dấu phân cách của hệ điều hành (Windows: "\\")
+        raise SystemExit(f"'{model_id}' is zero-shot, no adapter -> use src.eval.run_baseline")
+    # drive_path in the manifest always uses "/" -> split it, then join with the OS separator (Windows: "\\")
     return {"path": os.path.join(drive_root, *m["adapter"]["drive_path"].split("/")),
             "sha256": m["adapter"]["weights_sha256"]}
 
 
 def ask_all(backend, image: str, questions: List[str], tmp_dir: str, image_name: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Mỗi câu hỏi: prepare_image (như giao diện) -> backend.ask. Trả bản ghi gọn, không chứa đường dẫn ảnh tạm."""
+    """Each question: prepare_image (as in the interface) -> backend.ask. Returns a compact record without temporary image paths."""
     from src.prototype.app import prepare_image
     out = []
     for q in questions:
@@ -67,25 +67,25 @@ def ask_all(backend, image: str, questions: List[str], tmp_dir: str, image_name:
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--image")
-    ap.add_argument("--question", action="append", default=[], help="lặp lại để hỏi nhiều câu trên cùng ảnh")
-    ap.add_argument("--adapter", help="thư mục adapter (…/epoch_1)")
+    ap.add_argument("--question", action="append", default=[], help="repeat to ask several questions on the same image")
+    ap.add_argument("--adapter", help="adapter folder (…/epoch_1)")
     ap.add_argument("--expect_adapter_sha", default=None)
-    ap.add_argument("--official", default=None, help="lấy adapter + sha256 từ configs/official_models.json (vd sh)")
+    ap.add_argument("--official", default=None, help="take the adapter + sha256 from configs/official_models.json (e.g. sh)")
     ap.add_argument("--drive_root", default="/content/drive/MyDrive/ViVQA-VLM")
     ap.add_argument("--config", default=os.path.join(REPO_ROOT, "configs", "qwen_lora.yaml"))
     ap.add_argument("--ocr_device", default="gpu")
     ap.add_argument("--ocr_log", default=None)
-    ap.add_argument("--out", default=None, help="ghi JSONL (mỗi dòng một câu hỏi)")
-    ap.add_argument("--mock", action="store_true", help="backend giả (CPU), để thử định dạng")
+    ap.add_argument("--out", default=None, help="write JSONL (one question per line)")
+    ap.add_argument("--mock", action="store_true", help="fake backend (CPU), for testing the format")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:
         _selftest()
         return 0
     if not a.image or not a.question:
-        ap.error("cần --image và ít nhất một --question")
+        ap.error("--image and at least one --question are required")
     if not os.path.exists(a.image):
-        ap.error(f"không thấy ảnh {a.image}")
+        ap.error(f"image {a.image} not found")
     from src.prototype.app import MockBackend, load_ocr_selection, load_ui_settings, make_real_backend
     st, ocr_cfg = load_ui_settings(), load_ocr_selection()
     client = None
@@ -98,7 +98,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             o = official_adapter(a.official, a.drive_root)
             adapter, sha = adapter or o["path"], sha or o["sha256"]
         if not adapter:
-            ap.error("cần --adapter hoặc --official (hoặc --mock)")
+            ap.error("--adapter or --official is required (or --mock)")
         backend, client, start = make_real_backend(adapter, a.config, st, ocr_cfg, ocr_device=a.ocr_device,
                                                    ocr_log=a.ocr_log, expect_adapter_sha=sha)
     tmp = tempfile.mkdtemp(prefix="vivqa_infer_")
@@ -140,16 +140,16 @@ def _selftest() -> None:
         assert all(set(OUT_KEYS) <= set(r) for r in rows) and rows[0]["level"] in ("Cao", "Trung bình", "Thấp")
         assert rows[0]["mode"] == "open" and rows[1]["mode"] == "yesno"
         assert len(buf.getvalue().strip().splitlines()) == 2
-        # manifest: SH có adapter + sha; zero-shot báo lỗi rõ
+        # manifest: SH has an adapter + sha; zero-shot gives a clear error
         o = official_adapter("sh", "/drive")
-        want = os.path.join("/drive", "adapters", "W11_SH_")                     # đúng trên cả Linux lẫn Windows
+        want = os.path.join("/drive", "adapters", "W11_SH_")                     # correct on both Linux and Windows
         assert o["path"].startswith(want) and o["path"].endswith(os.path.join("", "epoch_1")) and len(o["sha256"]) == 64
         try:
             official_adapter("b1", "/drive")
-            raise AssertionError("zero-shot không có adapter phải báo lỗi")
+            raise AssertionError("zero-shot without an adapter must raise an error")
         except SystemExit:
             pass
-    print("✅ selftest infer OK (đường ảnh như giao diện, nhiều câu hỏi, JSONL, manifest adapter)")
+    print("✅ selftest infer OK (image path as in the interface, multiple questions, JSONL, adapter manifest)")
 
 
 if __name__ == "__main__":

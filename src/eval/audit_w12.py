@@ -1,20 +1,20 @@
 """
-audit_w12.py — Audit tay lỗi của HAI MÔ HÌNH CHÍNH THỨC (W12, bước 4b): 100 lỗi B3-full + 50 lỗi C3.
+audit_w12.py — Manual error audit of the TWO OFFICIAL MODELS (W12, step 4b): 100 B3-full errors + 50 C3 errors.
 
-Vấn đề: phân tích tự động (src/eval/error_analysis.py) chỉ so chuỗi. Nó không biết một câu "sai EM" thật ra có
-đúng ý không, có phải gold sai không, hay model nói thứ không có trong ảnh (hallucination). Chỉ người xem ảnh mới
-trả lời được. Luật ghi trước: docs/W12/README.md, mục "Error analysis" (đoạn "Audit tay").
+Problem: the automatic analysis (src/eval/error_analysis.py) only compares strings. It cannot tell whether an "EM-wrong" answer is actually
+right in meaning, whether the gold answer is wrong, or whether the model mentions something not in the image (hallucination). Only a person looking at
+the image can answer that. Pre-registered rule: docs/W12/README.md, section "Error analysis" (paragraph "Manual audit").
 
-  --make_sheet  chọn mẫu tất định (seed 42) trong các câu sai EM, chép ảnh, tạo Excel có dropdown.
-                Phiếu MÙ: chỉ có câu hỏi, gold, câu trả lời của mô hình được audit. Không có kiểu lỗi / nguồn lỗi tự động,
-                không có dự đoán của run khác, không có văn bản OCR.
-  --score       đọc phiếu đã gán, tính % theo nhãn (Wilson CI95), % đúng ý, % hallucination, "EM theo người đọc";
-                đối chiếu nhãn tay với nguồn lỗi tự động; so (chỉ mô tả) với audit W07 của B2.
-  --selftest    kiểm thử offline.
+  --make_sheet  draw a deterministic sample (seed 42) of the EM-wrong questions, copy the images, create an Excel sheet with dropdowns.
+                BLIND sheet: only the question, gold and the audited model's answer. No automatic error type / error source,
+                no predictions of other runs, no OCR text.
+  --score       read the labelled sheet, compute % per label (Wilson CI95), % right in meaning, % hallucination, "EM as judged by a reader";
+                compare manual labels with the automatic error source; compare (descriptive only) with the W07 audit of B2.
+  --selftest    offline tests.
 
-Bộ nhãn = đúng bộ nhãn W07 (src/data/make_audit_sheet.py: ERROR_LABELS) -> so sánh được với audit B2.
+Label set = exactly the W07 label set (src/data/make_audit_sheet.py: ERROR_LABELS) -> comparable with the B2 audit.
 
-Chạy (local, Drive for desktop):
+Run (local, Drive for desktop):
     python -m src.eval.audit_w12 --make_sheet --drive_root "G:/My Drive/ViVQA-VLM" --out_dir "G:/My Drive/ViVQA-VLM/audit/W12"
     python -m src.eval.audit_w12 --score docs/W12/audit/W12_audit_150_labeled.xlsx --drive_root "G:/My Drive/ViVQA-VLM" \
         --out experiments/W12_error_audit
@@ -163,14 +163,14 @@ def make_sheet(drive_root: str, out_dir: str, exp_root: str) -> Dict[str, Any]:
 
 
 # =============================================================================
-# Chấm phiếu
+# Score the sheet
 # =============================================================================
 def read_sheet(path: str) -> List[Dict[str, Any]]:
     from openpyxl import load_workbook
     ws = load_workbook(path, data_only=True)["error_audit"]
     head = [c.value for c in ws[1]]
     if head[:len(COLS) + len(HUMAN)] != COLS + HUMAN:
-        raise ValueError(f"Cột phiếu khác khuôn: {head}")
+        raise ValueError(f"Sheet columns do not match the template: {head}")
     out = []
     for r in ws.iter_rows(min_row=2, values_only=True):
         if r[0] is None:
@@ -235,7 +235,7 @@ def score(rows: List[Dict[str, Any]], preds: Dict[str, List[Dict[str, Any]]],
 
 
 def auto_sources(drive_root: str, exp_root: str) -> Dict[str, str]:
-    """Nguồn lỗi tự động của B3-full cho từng câu (tính lại bằng error_analysis, cùng định nghĩa)."""
+    """Automatic error source of B3-full for each question (recomputed with error_analysis, same definition)."""
     from src.data.ocr import load_ocr_cache
     from src.eval.error_analysis import error_source, is_right, ocr_status, ocr_text_of, pred_in_ocr
     preds = _load(os.path.join(exp_root, RUNS["vitextvqa"], "predictions.json"))
@@ -282,15 +282,15 @@ def _selftest() -> None:
     tests = {ds: [{"question_id": p["question_id"], "image": f"{p['question_id']}.jpg"} for p in v] for ds, v in preds.items()}
     rows = build_rows(preds, tests)
     assert len(rows) == 150 and [r["stt"] for r in rows] == list(range(1, 151))
-    assert all(r["du_doan"] == "b" for r in rows), "chỉ chọn câu sai EM"
-    assert rows == build_rows(preds, tests), "tất định"
-    assert set(COLS + HUMAN) >= {"du_doan"} and "B2" not in COLS and "source" not in COLS, "phiếu phải mù"
+    assert all(r["du_doan"] == "b" for r in rows), "select only questions with wrong EM"
+    assert rows == build_rows(preds, tests), "deterministic"
+    assert set(COLS + HUMAN) >= {"du_doan"} and "B2" not in COLS and "source" not in COLS, "the sheet must be blind"
     with tempfile.TemporaryDirectory() as td:
         p = os.path.join(td, "s.xlsx")
         write_sheet(p, rows, {})
         back = read_sheet(p)
         assert [r["question_id"] for r in back] == [r["question_id"] for r in rows]
-        assert check_labels(back, [r["question_id"] for r in rows]), "phiếu trống phải báo lỗi"
+        assert check_labels(back, [r["question_id"] for r in rows]), "an empty sheet must raise an error"
         from openpyxl import load_workbook
         wb = load_workbook(p)
         ws = wb["error_audit"]
@@ -313,7 +313,7 @@ def _selftest() -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Audit tay lỗi mô hình chính thức (W12, bước 4b)")
+    ap = argparse.ArgumentParser(description="Manual audit of the official model's errors (W12, step 4b)")
     ap.add_argument("--make_sheet", action="store_true")
     ap.add_argument("--score", metavar="LABELED_XLSX")
     ap.add_argument("--selftest", action="store_true")
@@ -331,22 +331,22 @@ def main() -> int:
         return 0
     if a.make_sheet:
         if not (a.drive_root and a.out_dir):
-            ap.error("--make_sheet cần --drive_root --out_dir")
+            ap.error("--make_sheet requires --drive_root --out_dir")
         if os.path.exists(os.path.join(a.out_dir, SHEET_NAME)):
-            print(f"⏭ {SHEET_NAME} đã có ở {a.out_dir} -> KHÔNG tạo lại (tránh ghi đè nhãn đã gán)")
+            print(f"⏭ {SHEET_NAME} already exists in {a.out_dir} -> NOT recreated (avoids overwriting assigned labels)")
             return 0
         m = make_sheet(a.drive_root, a.out_dir, a.exp_root)
-        print(f"✔ {m['rows']} dòng {m['per_dataset']} | ảnh thiếu: {len(m['images_missing'])} -> {m['xlsx']}")
+        print(f"✔ {m['rows']} rows {m['per_dataset']} | missing images: {len(m['images_missing'])} -> {m['xlsx']}")
         return 0
     if a.score:
         if not (a.drive_root and a.out):
-            ap.error("--score cần --drive_root --out")
+            ap.error("--score requires --drive_root --out")
         rows = read_sheet(a.score)
         preds = {ds: _load(os.path.join(a.exp_root, r, "predictions.json")) for ds, r in RUNS.items()}
         tests = {ds: _records(os.path.join(a.drive_root, p)) for ds, p in TEST.items()}
         errs = check_labels(rows, [r["question_id"] for r in build_rows(preds, tests)])
         if errs:
-            print("❌ Phiếu chưa hợp lệ:\n" + "\n".join(errs[:30]))
+            print("❌ Invalid sheet:\n" + "\n".join(errs[:30]))
             return 1
         s = score(rows, preds, auto=auto_sources(a.drive_root, a.exp_root),
                   w07=_load(W07_FINAL) if os.path.exists(W07_FINAL) else None)
@@ -358,7 +358,7 @@ def main() -> int:
             fp.write(md)
         print(md)
         return 0
-    ap.error("chọn --make_sheet, --score hoặc --selftest")
+    ap.error("choose --make_sheet, --score or --selftest")
     return 2
 
 

@@ -33,8 +33,9 @@ Environment & \path{requirements-colab.txt} \\
 
 \section{Environment}
 
-Every run uses Google Colab Pro: an L4 GPU with 24~GB for training, evaluation and the
-prototype; a T4 GPU for building the OCR cache. Main libraries: PyTorch 2.11.0 (CUDA 13.0, the
+The official runs use Google Colab Pro: an L4 GPU with 24~GB for training, evaluation and the
+prototype on the cloud; a T4 GPU for building the OCR cache. The prototype also runs offline on a
+laptop (Section~\ref{sec:sd-deploy}). Main libraries: PyTorch 2.11.0 (CUDA 13.0, the
 version preinstalled on Colab), Transformers 5.17.0, PEFT 0.21.2, bitsandbytes 0.50.2,
 Accelerate 1.15.0, qwen-vl-utils 0.0.14 and Gradio 6.31.0. Two notes on installation:
 

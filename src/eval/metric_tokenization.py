@@ -1,26 +1,26 @@
 """
-metric_tokenization.py — W15 (góp ý Review 2, G2 + G3): chuẩn hoá văn bản và tách từ tiếng Việt khi chấm điểm.
+metric_tokenization.py — W15 (Review 2 feedback, G2 + G3): text normalisation and Vietnamese word segmentation in scoring.
 
-VẤN ĐỀ (hội đồng Review 2, 29/10/2026):
-  G2 — phải gọi đúng tên từng kỹ thuật chuẩn hoá và có số liệu (mỗi bước ảnh hưởng bao nhiêu câu).
-  G3 — tiếng Việt có từ ghép ("thương mại điện tử"), tiếng Anh chủ yếu từ đơn: metric tính trên đơn vị nào,
-       tách từ thế nào, có làm đổi kết luận không.
+PROBLEM (Review 2 committee, 29/10/2026):
+  G2 — each normalisation technique must be named correctly and quantified (how many questions each step affects).
+  G3 — Vietnamese has compound words ("thương mại điện tử"), English mostly single words: which unit is the metric computed on,
+       how are words segmented, and does it change the conclusions?
 
-CÁCH LÀM (chỉ đọc predictions.json đã có trong experiments/, không cần GPU):
-  1) Thang chuẩn hoá cộng dồn S0 → S6 (S6 = metrics.normalize_vi, dùng cho mọi số đã báo cáo):
-       S0 chuỗi thô (chỉ strip) · S1 + Unicode NFC · S2 + chữ thường · S3 + regex bỏ dấu câu [^\\w\\s]
-       · S4 + gộp khoảng trắng \\s+ · S5 + bỏ tiền tố "màu " · S6 + số đứng một mình chữ → chữ số.
-     Với mỗi run: EM ở từng bậc; với gold: % đáp án bị bậc đó thay đổi.
-  2) Đơn vị tính:
-       EM   so CẢ CHUỖI sau chuẩn hoá -> tách từ không làm đổi EM (cùng chuỗi -> cùng cách tách).
-       ANLS so theo KÝ TỰ (Levenshtein) -> không phụ thuộc tách từ.
-       token-F1 (metric phụ) đếm theo ÂM TIẾT (tách bằng khoảng trắng) -> có phụ thuộc.
-     Nên đo lại token-F1 theo TỪ: tách từ tiếng Việt bằng pyvi (ViTokenizer, CRF; "thương_mại điện_tử")
-     rồi tính F1 trên từ. So: điểm từng run, chênh lệch giữa các run (CI95 bootstrap ghép cặp, seed 42),
-     và thứ hạng các run có đổi không.
+METHOD (reads only the predictions.json already in experiments/, no GPU needed):
+  1) Cumulative normalisation ladder S0 → S6 (S6 = metrics.normalize_vi, used for every reported number):
+       S0 raw string (strip only) · S1 + Unicode NFC · S2 + lower case · S3 + regex removing punctuation [^\\w\\s]
+       · S4 + collapse whitespace \\s+ · S5 + remove the prefix "màu " · S6 + stand-alone number words → digits.
+     For each run: EM at each step; for gold: % of answers changed by that step.
+  2) Unit of computation:
+       EM   compares the WHOLE STRING after normalisation -> word segmentation does not change EM (same string -> same segmentation).
+       ANLS compares by CHARACTER (Levenshtein) -> independent of segmentation.
+       token-F1 (secondary metric) counts SYLLABLES (split on whitespace) -> depends on it.
+     So token-F1 is re-measured on WORDS: Vietnamese word segmentation with pyvi (ViTokenizer, CRF; "thương_mại điện_tử"),
+     then F1 on words. Compared: score of each run, differences between runs (paired bootstrap CI95, seed 42),
+     and whether the ranking of the runs changes.
 
-Chạy:  python -m src.eval.metric_tokenization --run      (ghi experiments/W15_metric_tokenization/)
-Kiểm thử: python -m src.eval.metric_tokenization --selftest
+Run:   python -m src.eval.metric_tokenization --run      (writes experiments/W15_metric_tokenization/)
+Test:  python -m src.eval.metric_tokenization --selftest
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ OUT_REL = "experiments/W15_metric_tokenization"
 N_BOOT = 2000
 SEED = 42
 
-# Model chính thức (configs/official_models.json) — run trong experiments/
+# Official models (configs/official_models.json) — runs in experiments/
 RUNS: Dict[str, Dict[str, str]] = {
     "vivqa_test": {
         "B1": "W07_B1_zeroshot_qwen25vl_vivqa_test_bf16_L4_seed42",
@@ -68,10 +68,10 @@ STEPS: List[Tuple[str, str, Callable[[str], str]]] = [
 
 
 # --------------------------------------------------------------------------- #
-# Hàm thuần
+# Pure functions
 # --------------------------------------------------------------------------- #
 def ladder(text: str) -> List[str]:
-    """Chuỗi sau từng bậc S0..S6 (cộng dồn)."""
+    """String after each stage S0..S6 (cumulative)."""
     out, t = [], "" if text is None else str(text)
     for _, _, f in STEPS:
         t = f(t)
@@ -97,13 +97,13 @@ def make_word_seg():
 
 
 def word_f1(pred: str, gts: List[str], seg: Callable[[str], List[str]]) -> float:
-    """token-F1 trên TỪ (pyvi), cùng normalize_vi; từ ghép là một token ('điện_thoại')."""
+    """WORD-level token-F1 (pyvi), same normalize_vi; a compound word is one token ('điện_thoại')."""
     p = " ".join(seg(normalize_vi(pred)))
     return max((_token_f1_single(p, " ".join(seg(normalize_vi(g)))) for g in gts), default=0.0)
 
 
 def paired_boot(a: List[float], b: List[float], n_boot: int = N_BOOT, seed: int = SEED) -> Dict[str, float]:
-    """Chênh b − a (điểm %) + CI95 bootstrap ghép cặp (percentile, numpy default_rng(seed))."""
+    """Difference b − a (percentage points) + paired bootstrap CI95 (percentile, numpy default_rng(seed))."""
     import numpy as np
     d = np.asarray(b, dtype=float) - np.asarray(a, dtype=float)
     rng = np.random.default_rng(seed)
@@ -118,8 +118,8 @@ def analyse(records_by_run: Dict[str, List[dict]], pairs: List[Tuple[str, str]],
     golds = [r["answers"] for r in first]
     for name, recs in records_by_run.items():
         if [r["question_id"] for r in recs] != [r["question_id"] for r in first]:
-            raise ValueError(f"{name}: thứ tự câu khác run đầu")
-    # gold: mỗi bậc thay đổi bao nhiêu đáp án (so với bậc trước)
+            raise ValueError(f"{name}: question order differs from the first run")
+    # gold: how many answers each step changes (compared with the previous step)
     gold_flat = [g for gs in golds for g in gs]
     lad = [ladder(g) for g in gold_flat]
     step_changes = []
@@ -148,7 +148,7 @@ def analyse(records_by_run: Dict[str, List[dict]], pairs: List[Tuple[str, str]],
         preds = [r["prediction"] for r in recs]
         ems = [[em_at_step(p, g, k) for p, g in zip(preds, golds)] for k in range(len(STEPS))]
         em_ref = [exact_match(p, g) for p, g in zip(preds, golds)]
-        assert ems[-1] == em_ref, f"{name}: S6 phải trùng metrics.exact_match"
+        assert ems[-1] == em_ref, f"{name}: S6 must equal metrics.exact_match"
         f1_syl = [token_f1(p, g) for p, g in zip(preds, golds)]
         f1_word = [word_f1(p, g, seg) for p, g in zip(preds, golds)]
         em_word = [1.0 if " ".join(seg(normalize_vi(p))) in {" ".join(seg(normalize_vi(x))) for x in g} else 0.0
@@ -226,12 +226,12 @@ def _selftest() -> None:
     L = ladder("  Màu  ĐỎ! ")
     assert L[0] == "Màu  ĐỎ!" and L[2] == "màu  đỏ!" and L[3] == "màu  đỏ " and L[4] == "màu đỏ" and L[5] == "đỏ"
     assert ladder("Mười Một")[-1] == "11" and ladder("năm 2021")[-1] == "năm 2021"
-    for t in ["Bảo tàng Lịch sử Quốc gia.", "màu đỏ", "Hai", "cool-air", "é"]:   # 'é' dạng tách rời
+    for t in ["Bảo tàng Lịch sử Quốc gia.", "màu đỏ", "Hai", "cool-air", "é"]:   # 'é' in decomposed form
         assert ladder(t)[-1] == normalize_vi(t), t
     assert em_at_step("Đỏ", ["đỏ"], 1) == 0.0 and em_at_step("Đỏ", ["đỏ"], 2) == 1.0
     seg = lambda t: {"cửa hàng điện thoại": ["cửa_hàng", "điện_thoại"], "điện thoại": ["điện_thoại"]}.get(t, t.split())  # noqa: E731
-    assert abs(token_f1("điện thoại", ["cửa hàng điện thoại"]) - 2 * 1 * 0.5 / 1.5) < 1e-9          # âm tiết: P=1, R=2/4
-    assert abs(word_f1("điện thoại", ["cửa hàng điện thoại"], seg) - 2 * 1 * 0.5 / 1.5) < 1e-9     # từ: P=1, R=1/2
+    assert abs(token_f1("điện thoại", ["cửa hàng điện thoại"]) - 2 * 1 * 0.5 / 1.5) < 1e-9          # syllables: P=1, R=2/4
+    assert abs(word_f1("điện thoại", ["cửa hàng điện thoại"], seg) - 2 * 1 * 0.5 / 1.5) < 1e-9     # words: P=1, R=1/2
     pb = paired_boot([0, 0, 1, 1], [1, 1, 1, 1], n_boot=200)
     assert pb["diff_pts"] == 50.0 and pb["ci95_pts"][0] <= 50.0 <= pb["ci95_pts"][1]
     recs = {"A": [{"question_id": "1", "prediction": "Đỏ", "answers": ["đỏ"]},

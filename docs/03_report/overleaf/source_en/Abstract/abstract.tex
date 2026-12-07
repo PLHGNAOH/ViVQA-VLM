@@ -33,8 +33,9 @@ manual review, and a hallucination measurement with POPE-vi, a set of 4{,}985
 Vietnamese questions that we built. The results show that EM underestimates the
 model (about 55\% of EM errors are semantically correct), that Vietnamese text
 reading errors still cost about 17 EM points, and that hallucination accounts for
-only about 2--4\% of the answers. Every run uses a single L4 GPU with at most 8.4~GB
-of VRAM and is logged in a reproducibility package. Finally, the system is packaged
+only about 2--4\% of the answers. Training and evaluation run on one 24~GB NVIDIA L4
+GPU on Google Colab; training the official models needs at most 8.4~GB of VRAM, and
+every training and evaluation run is logged in a reproducibility package. Finally, the system is packaged
 as a web prototype that shows the OCR text as evidence for each answer.
 
 \vspace{1em}

@@ -1,19 +1,19 @@
 """
-metrics.py — Bộ chỉ số ĐÁNH GIÁ CHÍNH cho ViVQA-VLM.
+metrics.py — The MAIN EVALUATION metrics of ViVQA-VLM.
 
-Theo yêu cầu PDF (mục "Experimental Evaluation"):
+As required by the project brief (section "Experimental Evaluation"):
     - Primary metrics: Exact Match (EM), VQA Accuracy, ANLS.
-    - BLEU/CIDEr KHÔNG dùng làm primary (chỉ báo phụ cho câu trả lời sinh tự do).
+    - BLEU/CIDEr are NOT primary (only secondary indicators for free-form answers).
 
-Vì sao tự viết mà không tái dùng metrics.py của repo ViVQA-X cũ?
-    - Repo cũ đo BLEU/METEOR/CIDEr/SPICE/BERTScore cho việc SINH GIẢI THÍCH dài.
-    - Capstone của ta đo độ ĐÚNG của CÂU TRẢ LỜI (ngắn) + đọc chữ trong ảnh (ANLS).
-    => Khác bài toán, khác metric. Module này viết mới hoàn toàn, không phụ thuộc
-       pycocoevalcap (vốn cần Java, rất khó cài trên Windows/Colab).
+Why written from scratch instead of reusing metrics.py from the old ViVQA-X repo?
+    - The old repo measured BLEU/METEOR/CIDEr/SPICE/BERTScore for generating long EXPLANATIONS.
+    - Our capstone measures the CORRECTNESS of (short) ANSWERS + reading text in images (ANLS).
+    => Different task, different metrics. This module is entirely new and does not depend on
+       pycocoevalcap (which needs Java and is very hard to install on Windows/Colab).
 
-Thiết kế: mọi hàm nhận (pred: str, gts: List[str]) và trả về float trong [0, 1].
-'gts' là DANH SÁCH đáp án đúng có thể chấp nhận (ground truths). Nếu dataset chỉ
-có 1 đáp án thì list có 1 phần tử — công thức vẫn đúng.
+Design: every function takes (pred: str, gts: List[str]) and returns a float in [0, 1].
+'gts' is the LIST of acceptable gold answers (ground truths). If the dataset has only
+1 answer, the list has 1 element — the formulas still hold.
 """
 from __future__ import annotations
 import re
@@ -23,20 +23,20 @@ from typing import List, Dict, Callable
 
 
 # =============================================================================
-# 1) CHUẨN HÓA VĂN BẢN TIẾNG VIỆT
+# 1) VIETNAMESE TEXT NORMALISATION
 # -----------------------------------------------------------------------------
-# Lớp này áp ĐỐI XỨNG cho pred lẫn gold. Chỉ gộp CÁCH VIẾT CÙNG NGHĨA
-# (hoa/thường, tiền tố "màu ", số đơn lẻ chữ <-> chữ số).
-# KHÔNG alias màu. KHÔNG thay số nằm lẫn trong câu nhiều từ.
-# Phần gần đúng (vd "xanh lá cây" vs "xanh lá") để ANLS lo — EM giữ chặt.
+# This layer is applied SYMMETRICALLY to pred and gold. It only merges SPELLINGS WITH THE SAME MEANING
+# (upper/lower case, prefix "màu ", single numbers word <-> digit).
+# NO colour aliases. NO replacement of numbers inside multi-word answers.
+# Near matches (e.g. "xanh lá cây" vs "xanh lá") are left to ANLS — EM stays strict.
 # =============================================================================
 
-# Tiền tố từ chỉ loại — CHỈ bỏ khi nằm ở ĐẦU chuỗi (sau khi lower + gộp space).
+# Type-indicating prefix words — removed ONLY at the START of the string (after lowercasing + collapsing spaces).
 _TYPE_PREFIXES = ("màu ",)
 
-# Số 0..20 và chục tròn 30,40,...,100: cả chữ lẫn chữ số map về CÙNG dạng (chữ số).
-# CHỈ dùng khi TOÀN BỘ chuỗi (sau prefix+strip) khớp một khóa — kể cả cụm 2 từ
-# như "mười một". Không thay token số nằm trong câu dài.
+# Numbers 0..20 and round tens 30,40,...,100: both words and digits map to the SAME form (digits).
+# Used ONLY when the WHOLE string (after prefix+strip) matches a key — including 2-word phrases
+# such as "mười một" (eleven). Number tokens inside long sentences are not replaced.
 _NUMBER_WORD_TO_DIGIT: Dict[str, str] = {
     "không": "0",
     "một": "1",
@@ -71,13 +71,13 @@ _NUMBER_WORD_TO_DIGIT: Dict[str, str] = {
     "một trăm": "100",
     "trăm": "100",
 }
-# Chữ số cũng là khóa hợp lệ → giữ nguyên (hai chiều cùng về digit).
+# Digits are also valid keys → kept as they are (both directions map to the digit).
 for _d in list(_NUMBER_WORD_TO_DIGIT.values()):
     _NUMBER_WORD_TO_DIGIT.setdefault(_d, _d)
 
 
 def _strip_type_prefix(text: str) -> str:
-    """Bỏ tiền tố từ chỉ loại ở ĐẦU chuỗi (vd 'màu đỏ' → 'đỏ'); không đụng nếu nằm giữa."""
+    """Strip a classifier-word prefix at the START of the string (e.g. 'màu đỏ' → 'đỏ'); untouched if it appears in the middle."""
     for prefix in _TYPE_PREFIXES:
         if text.startswith(prefix):
             return text[len(prefix):].strip()
@@ -85,36 +85,36 @@ def _strip_type_prefix(text: str) -> str:
 
 
 def _canonical_number(token: str) -> str:
-    """Map 1 token/cụm số (toàn chuỗi) về chữ số; không phải số đứng một mình thì giữ nguyên."""
+    """Map 1 number token/phrase (whole string) to digits; anything that is not a standalone number is kept unchanged."""
     return _NUMBER_WORD_TO_DIGIT.get(token, token)
 
 
 def normalize_vi(text: str) -> str:
     """
-    Chuẩn hóa 1 chuỗi trước khi so khớp (áp đối xứng pred và gold).
+    Normalise one string before matching (applied symmetrically to pred and gold).
 
-    Các bước:
-        - unicode NFC: gộp ký tự + dấu thành 1 code point thống nhất.
-        - về chữ thường (.lower): "Đỏ" → "đỏ" TRƯỚC mọi so khớp.
-        - bỏ dấu câu NHƯNG GIỮ dấu thanh tiếng Việt.
-        - gộp khoảng trắng thừa.
-        - bỏ tiền tố "màu " ở ĐẦU chuỗi ("màu đỏ" → "đỏ").
-        - nếu TOÀN BỘ chuỗi còn lại là một số duy nhất (0..20 hoặc chục tròn
-          30..100, chữ hoặc chữ số) thì map về digit. Không đụng số lẫn trong câu
-          (tránh "chụp năm nào" → "chụp 5 nào").
+    Steps:
+        - unicode NFC: combine characters + diacritics into one consistent code point.
+        - lower case (.lower): "Đỏ" → "đỏ" BEFORE any matching.
+        - remove punctuation BUT KEEP Vietnamese tone marks.
+        - collapse extra whitespace.
+        - remove the prefix "màu " (colour) at the START of the string ("màu đỏ" → "đỏ").
+        - if the WHOLE remaining string is a single number (0..20 or round tens
+          30..100, in words or digits) map it to digits. Numbers inside sentences are untouched
+          (avoids "chụp năm nào" → "chụp 5 nào").
 
-    Không alias màu: "xanh lá cây" ≠ "xanh lá" ở EM; ANLS lo phần gần đúng.
+    No colour aliases: "xanh lá cây" ≠ "xanh lá" under EM; ANLS handles near matches.
 
-    LƯU Ý: ta KHÔNG bỏ dấu tiếng Việt. "con mèo" != "con meo".
+    NOTE: we do NOT remove Vietnamese diacritics. "con mèo" != "con meo".
     """
     if text is None:
         return ""
     text = unicodedata.normalize("NFC", str(text))
-    text = text.lower().strip()  # "Đỏ" → "đỏ" trước mọi so khớp
-    text = re.sub(r"[^\w\s]", " ", text, flags=re.UNICODE)  # bỏ dấu câu
-    text = re.sub(r"\s+", " ", text).strip()                # gộp space
+    text = text.lower().strip()  # "Đỏ" → "đỏ" before any matching
+    text = re.sub(r"[^\w\s]", " ", text, flags=re.UNICODE)  # remove punctuation
+    text = re.sub(r"\s+", " ", text).strip()                # collapse spaces
     text = _strip_type_prefix(text)
-    text = _canonical_number(text)  # no-op trừ khi cả chuỗi là một số
+    text = _canonical_number(text)  # no-op unless the whole string is a number
     return text
 
 
@@ -123,33 +123,33 @@ def normalize_vi(text: str) -> str:
 # =============================================================================
 def exact_match(pred: str, gts: List[str]) -> float:
     """
-    EM = 1.0 nếu câu trả lời (sau chuẩn hóa) TRÙNG KHÍT với ít nhất 1 đáp án đúng,
-    ngược lại 0.0. Đây là chỉ số nghiêm khắc nhất.
+    EM = 1.0 if the answer (after normalisation) EXACTLY MATCHES at least 1 gold answer,
+    otherwise 0.0. This is the strictest metric.
     """
     p = normalize_vi(pred)
     return 1.0 if p in {normalize_vi(g) for g in gts} else 0.0
 
 
 # =============================================================================
-# 3) VQA ACCURACY (soft accuracy kiểu VQA v2)
+# 3) VQA ACCURACY (VQA v2-style soft accuracy)
 # =============================================================================
 def vqa_accuracy(pred: str, gts: List[str]) -> float:
     """
-    Công thức VQA gốc: acc = min(#annotator_đồng_ý / 3, 1.0).
+    Original VQA formula: acc = min(#agreeing_annotators / 3, 1.0).
 
-    Ý nghĩa: nếu >= 3 người gán cùng đáp án mà model đoán trúng -> điểm tối đa 1.0.
-    Bản chất "khoan dung" hơn EM: chấp nhận việc nhiều người có thể trả lời khác nhau.
+    Meaning: if >= 3 annotators gave the same answer and the model predicts it -> maximum score 1.0.
+    More "lenient" than EM by nature: it accepts that different people may answer differently.
 
-    Trường hợp dataset chỉ có 1 đáp án/câu (như ViVQA gốc): list gts có 1 phần tử,
-    khi đó min(1/3,1)=0.33 nếu trúng — hơi thấp. Vì vậy khi chỉ có 1 GT, ta coi
-    như trúng = 1.0 (đồng nhất với EM). Đội eval nên GHI RÕ quy ước này trong báo cáo.
+    When the dataset has only 1 answer per question (like the original ViVQA): the gts list has 1 element,
+    and min(1/3,1)=0.33 for a hit — a bit low. Therefore, when there is only 1 GT, a hit
+    counts as 1.0 (consistent with EM). The eval team should STATE this convention in the report.
     """
     p = normalize_vi(pred)
     norm_gts = [normalize_vi(g) for g in gts]
     matches = sum(1 for g in norm_gts if g == p)
-    if len(norm_gts) <= 1:                     # dataset 1-đáp-án -> quy về đúng/sai
+    if len(norm_gts) <= 1:                     # single-answer dataset -> reduces to correct/incorrect
         return 1.0 if matches >= 1 else 0.0
-    return min(matches / 3.0, 1.0)             # dataset nhiều-annotator -> soft acc
+    return min(matches / 3.0, 1.0)             # multi-annotator dataset -> soft accuracy
 
 
 # =============================================================================
@@ -157,8 +157,8 @@ def vqa_accuracy(pred: str, gts: List[str]) -> float:
 # =============================================================================
 def _levenshtein(a: str, b: str) -> int:
     """
-    Khoảng cách chỉnh sửa (edit distance) thuần Python — không cần thư viện ngoài.
-    Dùng quy hoạch động 1 hàng để tiết kiệm bộ nhớ.
+    Pure-Python edit distance — no external library needed.
+    Uses single-row dynamic programming to save memory.
     """
     if a == b:
         return 0
@@ -171,8 +171,8 @@ def _levenshtein(a: str, b: str) -> int:
         cur = [i]
         for j, cb in enumerate(b, 1):
             cost = 0 if ca == cb else 1
-            cur.append(min(prev[j] + 1,        # xóa
-                           cur[j - 1] + 1,      # chèn
+            cur.append(min(prev[j] + 1,        # delete
+                           cur[j - 1] + 1,      # insert
                            prev[j - 1] + cost)) # thay
         prev = cur
     return prev[-1]
@@ -180,13 +180,14 @@ def _levenshtein(a: str, b: str) -> int:
 
 def anls(pred: str, gts: List[str], threshold: float = 0.5) -> float:
     """
-    ANLS = độ tương đồng chuỗi chuẩn hóa, đặc biệt hợp cho ViTextVQA (đọc chữ trong
-    ảnh) vì cho điểm một phần khi OCR/đáp án chỉ SAI VÀI KÝ TỰ (vd thiếu 1 dấu).
+    ANLS = normalised string similarity, especially suited to ViTextVQA (reading text in
+    images) because it gives partial credit when the OCR/answer is only a FEW CHARACTERS OFF
+    (e.g. one missing diacritic).
 
-    Với mỗi đáp án đúng g:
+    For each gold answer g:
         NL(pred,g) = 1 - edit_distance(pred,g) / max(len(pred), len(g))
-    Lấy giá trị tốt nhất trên tất cả gts. Nếu < threshold (mặc định 0.5) -> tính 0
-    (coi như sai hẳn). Đây đúng theo định nghĩa ANLS trong các benchmark TextVQA.
+    Take the best value over all gts. If < threshold (default 0.5) -> score 0
+    (treated as completely wrong). This follows the ANLS definition of the TextVQA benchmarks.
     """
     p = normalize_vi(pred)
     best = 0.0
@@ -199,10 +200,10 @@ def anls(pred: str, gts: List[str], threshold: float = 0.5) -> float:
 
 
 # =============================================================================
-# 5) TOKEN-F1 (metric PHỤ — để so với số công bố của paper ViTextVQA)
+# 5) TOKEN-F1 (SECONDARY metric — to compare with the numbers published in the ViTextVQA paper)
 # =============================================================================
 def _token_f1_single(pred_norm: str, gold_norm: str) -> float:
-    """F1 trên túi token (kiểu SQuAD) giữa 2 chuỗi ĐÃ chuẩn hoá."""
+    """Bag-of-tokens F1 (SQuAD style) between 2 ALREADY normalised strings."""
     p_tok, g_tok = pred_norm.split(), gold_norm.split()
     if not p_tok and not g_tok:
         return 1.0
@@ -217,21 +218,21 @@ def _token_f1_single(pred_norm: str, gold_norm: str) -> float:
 
 def token_f1(pred: str, gts: List[str]) -> float:
     """
-    Token-F1 = độ trùng từ giữa câu trả lời và đáp án (cho điểm một phần theo TỪ,
-    còn ANLS cho điểm một phần theo KÝ TỰ). Lấy giá trị tốt nhất trên mọi đáp án đúng.
+    Token-F1 = word overlap between the answer and the gold answer (partial credit by WORD,
+    whereas ANLS gives partial credit by CHARACTER). Take the best value over all gold answers.
 
-    Dùng cùng normalize_vi với EM/ANLS (giữ dấu thanh). Đây là metric PHỤ, chỉ để
-    đặt kết quả cạnh số F1 công bố của paper ViTextVQA (Nguyen et al., 2025);
-    không thay thế EM / VQA-Acc / ANLS.
+    Uses the same normalize_vi as EM/ANLS (tone marks kept). This is a SECONDARY metric, only used to
+    place results next to the F1 numbers published in the ViTextVQA paper (Nguyen et al., 2025);
+    it does not replace EM / VQA-Acc / ANLS.
     """
     p = normalize_vi(pred)
     return max((_token_f1_single(p, normalize_vi(g)) for g in gts), default=0.0)
 
 
 # =============================================================================
-# 6) TỔNG HỢP TRÊN CẢ TẬP TEST
+# 6) AGGREGATE OVER THE WHOLE TEST SET
 # =============================================================================
-# Cho phép bật/tắt từng metric qua config. Chữ ký thống nhất (pred, gts, **kw).
+# Allows each metric to be switched on/off via config. Uniform signature (pred, gts, **kw).
 _METRIC_FUNCS: Dict[str, Callable] = {
     "exact_match": lambda p, g, **kw: exact_match(p, g),
     "vqa_accuracy": lambda p, g, **kw: vqa_accuracy(p, g),
@@ -248,25 +249,25 @@ def evaluate_predictions(
     question_types: List[str] | None = None,
 ) -> Dict[str, float]:
     """
-    Tính điểm trung bình toàn tập, và (tùy chọn) tách theo loại câu hỏi.
+    Compute the average score over the whole set and (optionally) split by question type.
 
     Args:
-        predictions: list câu trả lời của model, mỗi phần tử là 1 string.
-        references:  list song song, mỗi phần tử là LIST các đáp án đúng.
-        metric_names: metric nào cần tính (khớp key trong _METRIC_FUNCS).
-        anls_threshold: ngưỡng cho ANLS.
-        question_types: (tùy chọn) nhãn loại câu hỏi để phục vụ ERROR ANALYSIS
-                        mà PDF bắt buộc (yes/no, counting, text-reading, reasoning).
+        predictions: list of model answers, each element is 1 string.
+        references:  parallel list, each element is a LIST of gold answers.
+        metric_names: which metrics to compute (keys of _METRIC_FUNCS).
+        anls_threshold: threshold for ANLS.
+        question_types: (optional) question-type labels for the ERROR ANALYSIS
+                        required by the project brief (yes/no, counting, text-reading, reasoning).
 
     Returns:
-        dict {metric: điểm_trung_bình}, kèm các khóa "{metric}__{qtype}" nếu có
-        question_types.
+        dict {metric: average_score}, plus keys "{metric}__{qtype}" when
+        question_types is given.
     """
-    assert len(predictions) == len(references), "pred và ref phải cùng độ dài"
+    assert len(predictions) == len(references), "pred and ref must have the same length"
 
     n = len(predictions)
     totals = {m: 0.0 for m in metric_names}
-    # Gộp điểm theo loại câu hỏi -> phục vụ error analysis
+    # Aggregate scores by question type -> for error analysis
     by_type: Dict[str, Dict[str, float]] = {}
     by_type_count: Dict[str, int] = {}
 
@@ -283,7 +284,7 @@ def evaluate_predictions(
                 by_type[qtype][m] += score
 
     results = {m: (totals[m] / n if n else 0.0) for m in metric_names}
-    # Bổ sung điểm theo từng loại câu hỏi
+    # Add per-question-type scores
     for qtype, sums in by_type.items():
         c = by_type_count[qtype]
         for m in metric_names:
@@ -291,9 +292,9 @@ def evaluate_predictions(
     return results
 
 
-# --- Smoke test nhanh: chạy `python -m src.eval.metrics` để kiểm tra logic ---
+# --- Quick smoke test: run `python -m src.eval.metrics` to check the logic ---
 if __name__ == "__main__":
-    # EM chặt: chỉ MATCH khi cùng nghĩa sau NFC/lower/prefix/số-đơn.
+    # Strict EM: MATCH only when the meaning is the same after NFC/lower/prefix/single-number.
     must_em_1 = [
         ("Đỏ", "màu đỏ"),
         ("2", "hai"),
@@ -303,7 +304,7 @@ if __name__ == "__main__":
         ("màu vàng", "phòng"),
         ("xanh lá cây", "màu xanh lá"),
         ("con ngựa nhỏ", "con ngựa"),
-        ("chụp năm nào", "chụp 5 nào"),  # không đổi số lẫn trong câu
+        ("chụp năm nào", "chụp 5 nào"),  # do not change numbers inside sentences
     ]
     must_anls_ge_half = [
         ("xanh lá cây", "màu xanh lá"),
@@ -331,13 +332,13 @@ if __name__ == "__main__":
         )
         print(f"ANLS  {pred!r:22s} / {gold!r:22s}  EM={em:.0f} ANLS={nl:.3f}")
 
-    # Token-F1: điểm một phần theo TỪ (metric phụ)
+    # Token-F1: partial credit by WORD (secondary metric)
     assert token_f1("con mèo", ["con mèo"]) == 1.0
     assert abs(token_f1("con ngựa nhỏ", ["con ngựa"]) - 0.8) < 1e-9      # P=2/3, R=1 -> 0.8
-    assert token_f1("Màu đỏ", ["đỏ"]) == 1.0                              # cùng normalize_vi với EM
+    assert token_f1("Màu đỏ", ["đỏ"]) == 1.0                              # same normalize_vi as EM
     assert token_f1("xanh", ["đỏ", "vàng"]) == 0.0
     assert token_f1("", [""]) == 1.0 and token_f1("", ["đỏ"]) == 0.0
-    assert abs(token_f1("a b", ["b c", "a b c"]) - 0.8) < 1e-9            # lấy max trên các đáp án
+    assert abs(token_f1("a b", ["b c", "a b c"]) - 0.8) < 1e-9            # take the max over the answers
     print("token_f1 OK")
 
     preds = ["con mèo", "hai người", "biển báo dừng lại"]

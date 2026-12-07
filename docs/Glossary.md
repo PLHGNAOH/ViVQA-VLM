@@ -1,115 +1,101 @@
 # Glossary — ViVQA-VLM
 
-> **Sổ tay thuật ngữ** cho đồ án *Efficient Vietnamese Visual Question Answering using Vision-Language Models*.
-> Mục đích: tra nhanh khi đọc câu trả lời / paper / thesis, và ôn trước defense (buổi bảo vệ).
-> Quy ước: **giữ nguyên thuật ngữ tiếng Anh** (vì bạn sẽ gặp lại đúng từ đó trong paper và thesis) + giải thích tiếng Việt dễ hiểu.
->
-> *Tài liệu sống — thêm từ mới mỗi tuần. Cập nhật lần cuối: W4.*
+> Glossary of the terms used in the project *Efficient Vietnamese Visual Question Answering using Vision-Language Models*, its code and its thesis.
 
 ---
 
-## 1. Bài toán & dữ liệu
+## 1. Task and data
 
-| Thuật ngữ (EN) | Nghĩa dễ hiểu | Vai trò trong ViVQA-VLM |
+| Term | Meaning | Role in ViVQA-VLM |
 |---|---|---|
-| **VQA** (Visual Question Answering) | Hỏi–đáp dựa trên ảnh: đưa ảnh + câu hỏi → nhận câu trả lời | Chính là bài toán của đề tài |
-| **VLM** (Vision-Language Model) | Model AI *vừa nhìn ảnh vừa hiểu chữ* rồi trả lời | Qwen3-VL là một VLM |
-| **ViVQA** | Bộ dữ liệu VQA tiếng Việt, câu hỏi *chung* về ảnh | Dataset chính (general) |
-| **ViTextVQA** | Bộ dữ liệu VQA tiếng Việt cần *đọc chữ trong ảnh* | Dataset chính (scene-text) |
-| **Scene-text / text-in-image** | Chữ nằm *bên trong* ảnh (biển hiệu, nhãn, bảng) | Điểm yếu lớn của VLM với tiếng Việt |
-| **OCR** (Optical Character Recognition) | Công nghệ *đọc chữ trong ảnh* thành text | PaddleOCR / VietOCR, dùng cho câu hỏi text-in-image |
-| **Diacritics** (dấu thanh) | Dấu tiếng Việt: sắc, huyền, hỏi, ngã, nặng | Nguồn lỗi hay gặp khi model đọc/viết tiếng Việt |
-| **Code-switching** | Trộn lẫn hai ngôn ngữ trong một câu (Việt–Anh) | Thách thức đặc thù tiếng Việt |
+| **VQA** (Visual Question Answering) | Answering a natural-language question about an image | The task of the project |
+| **VLM** (Vision-Language Model) | A model that reads an image and text together and generates text | Qwen2.5-VL-3B-Instruct is the reproduced baseline |
+| **ViVQA** | Vietnamese VQA dataset with *general* questions about COCO images | General benchmark |
+| **ViTextVQA** | Vietnamese VQA dataset whose questions require *reading text in the image* | Scene-text benchmark (main focus) |
+| **Scene text / text in image** | Text that appears *inside* the photo (signboards, labels, posters) | A major weakness of VLMs for Vietnamese |
+| **OCR** (Optical Character Recognition) | Converting text in an image into a string | PaddleOCR (detection) + VietOCR (recognition), cached per image |
+| **Diacritics** (tone marks) | Vietnamese marks such as sắc, huyền, hỏi, ngã, nặng | Kept during normalisation; a frequent error source |
+| **Code-switching** | Mixing two languages in one sentence (Vietnamese–English) | A Vietnamese-specific challenge |
+| **EXIF orientation** | A photo metadata flag that tells viewers to rotate the image | Caused an OCR-cache bug on 184 ViTextVQA images (W14) |
 
-## 2. Kiến trúc model
+## 2. Model architecture
 
-| Thuật ngữ (EN) | Nghĩa dễ hiểu | Vai trò trong ViVQA-VLM |
+| Term | Meaning | Role in ViVQA-VLM |
 |---|---|---|
-| **Vision Encoder** | Bộ phận *đọc ảnh* → biến ảnh thành số (visual token) | Module 1 của Qwen3-VL (dùng SigLIP-2); **đóng băng** khi PEFT |
-| **VL Merger** (vision–language merger) | Bộ phận *nối* thông tin ảnh với phần ngôn ngữ, và nén cho gọn | Module 2 của Qwen3-VL; **đóng băng** khi PEFT |
-| **LLM decoder** (Large Language Model) | Bộ phận *hiểu chữ và sinh câu trả lời* | Module 3 của Qwen3-VL; **nơi gắn LoRA** |
-| **Visual token** | Ảnh được cắt thành nhiều mẩu số cho model đọc | Ảnh càng to → càng nhiều token → càng tốn bộ nhớ (VRAM) |
-| **Dynamic resolution** | Xử lý ảnh theo *tỉ lệ gốc*, số token co giãn theo kích thước | Nút thắt VRAM chính; là một biến ablation tự nhiên |
-| **DeepStack** | Kỹ thuật đưa thông tin ảnh từ *nhiều tầng* vào phần ngôn ngữ | Giúp Qwen3-VL đọc chữ trong ảnh tốt hơn (hợp scene-text) |
-| **SigLIP-2** | Một loại vision encoder có sẵn, chất lượng cao | Bản 4B dùng SigLIP2-Large (300M) |
+| **Vision encoder** | The part that turns image patches into feature vectors | Qwen2.5-VL's ViT (window attention, 14×14 patches); **frozen** |
+| **Vision–language merger** | An MLP that merges neighbouring patch features into visual tokens for the LLM | Each visual token covers 28×28 pixels; **frozen** |
+| **LLM decoder** | The language model that reads all tokens and generates the answer | Qwen2.5 decoder; **where LoRA is attached** (q/k/v/o) |
+| **Visual token** | One unit of image information fed to the LLM | `max_pixels` 401,408 ⇒ at most 512 visual tokens per image |
+| **Dynamic resolution** | Images keep their aspect ratio; the number of tokens scales with image size | Main VRAM bottleneck; a natural ablation variable |
 
-## 3. Huấn luyện & thích nghi (adaptation)
+## 3. Training and adaptation
 
-| Thuật ngữ (EN) | Nghĩa dễ hiểu | Vai trò trong ViVQA-VLM |
+| Term | Meaning | Role in ViVQA-VLM |
 |---|---|---|
-| **Fine-tuning** | *Dạy thêm* cho model bằng dữ liệu của mình | Dạy Qwen3-VL quen tiếng Việt hơn |
-| **Full fine-tuning** | Dạy lại *toàn bộ* model — rất tốn tài nguyên | ❌ **BỊ CẤM** trong đề tài |
-| **PEFT** (Parameter-Efficient Fine-Tuning) | Chỉ chỉnh *một phần nhỏ* model → nhẹ, chạy được GPU yếu | ✅ Ràng buộc bắt buộc của đề tài |
-| **LoRA** (Low-Rank Adaptation) | Một kỹ thuật PEFT: gắn thêm "miếng vá" nhỏ để học | Gắn vào LLM decoder của Qwen3-VL |
-| **QLoRA** | LoRA + nén model (quantization) cho đỡ tốn bộ nhớ | Phương án chính để train trên Colab |
-| **Quantization** (4-bit / 8-bit) | Nén con số trong model xuống ít bit hơn → nhẹ hơn | Giúp model lớn vừa VRAM nhỏ |
-| **Adapter weights** | "Miếng vá" LoRA đã học xong (file nhỏ ~vài trăm MB) | Sản phẩm nộp trong reproducibility package |
-| **Prompt engineering** | *Cách đặt câu lệnh/câu hỏi* cho model để nó trả lời tốt hơn | Một hướng cải tiến hợp lệ |
-| **RAG** (Retrieval-Augmented Generation) | Cho model *tra thêm tài liệu ngoài* trước khi trả lời | Một hướng cải tiến hợp lệ (tùy chọn) |
+| **Fine-tuning** | Further training a pretrained model on task data | Adapting Qwen2.5-VL to Vietnamese VQA |
+| **Full fine-tuning** | Updating *all* model weights — very expensive | ❌ **Forbidden** in this project |
+| **PEFT** (Parameter-Efficient Fine-Tuning) | Training only a small number of extra parameters | ✅ Mandatory constraint |
+| **LoRA** (Low-Rank Adaptation) | Adds small low-rank matrices next to frozen weight matrices | r = 16, α = 32 on the LLM attention projections |
+| **QLoRA** | LoRA on top of a 4-bit quantised base model | The training method of every adapter (NF4 + double quantisation) |
+| **Quantisation** (4-bit / 8-bit) | Storing weights with fewer bits to save memory | Lets the 3B model train on one L4 GPU |
+| **Adapter weights** | The trained LoRA parameters (~30 MB per adapter) | Part of the reproducibility package (sha256 recorded) |
+| **OCR-aware prompting** | Adding the OCR text of the image as one line of the prompt | The main improvement (B3-full) |
+| **Shared adapter (SH)** | One adapter trained on ViVQA + ViTextVQA together | Used by the prototype |
+| **Prompt engineering** | Designing the instruction given to the model | Zero-shot, few-shot and OCR prompt variants |
+| **RAG** (Retrieval-Augmented Generation) | Retrieving external documents before answering | Optional in the brief; not used in the final system |
 
-## 4. Chạy & suy luận
+## 4. Running and inference
 
-| Thuật ngữ (EN) | Nghĩa dễ hiểu | Vai trò trong ViVQA-VLM |
+| Term | Meaning | Role in ViVQA-VLM |
 |---|---|---|
-| **Zero-shot** | Cho model làm bài *luôn*, không train thêm gì | Cách thử baseline ở W4 |
-| **Inference** | Lúc model *chạy để trả lời* (khác lúc train) | Bấm nút → chờ → ra câu trả lời |
-| **Wall-clock (time)** | Thời gian *đồng hồ thật* phải chờ | AI viết code không rút ngắn được phần này |
-| **Checkpoint** | Bản lưu model tại một thời điểm train | Lưu adapter về Drive để dùng lại |
-| **Hallucination** | Model trả lời *trôi chảy nhưng sai*, "chém" thứ không có trong ảnh | Một trong bốn research gap; phải phân tích |
+| **Zero-shot** | Using the model without any task-specific training | Baseline B1 |
+| **Inference** | Running the model to produce answers (as opposed to training) | Greedy decoding, `max_new_tokens` 32 |
+| **Wall-clock time** | Real elapsed time | Reported for training and inference |
+| **Checkpoint** | A saved state of training | Allows resuming after a Colab disconnect |
+| **Hallucination** | A fluent answer that is not supported by the image | Measured with POPE-vi |
+| **Calibration threshold (τ)** | A decision threshold on the yes/no score margin, chosen on a calibration set | Fixes the "yes" bias of SH in the prototype (τ* = 4.85) |
 
-## 5. Đánh giá & tái lập (cốt lõi — hội đồng hay hỏi)
+## 5. Evaluation and reproducibility
 
-| Thuật ngữ (EN) | Nghĩa dễ hiểu | Vai trò trong ViVQA-VLM |
+| Term | Meaning | Role in ViVQA-VLM |
 |---|---|---|
-| **Baseline** | *Mốc tham chiếu* ban đầu, chưa cải tiến gì | Mọi cải tiến phải so với nó |
-| **EM** (Exact Match) | Câu trả lời khớp *tuyệt đối* với đáp án chuẩn → tính đúng | Metric chính |
-| **VQA Accuracy** | Thước đo độ chính xác chuẩn của VQA | Metric chính |
-| **ANLS** (Average Normalized Levenshtein Similarity) | Đo độ *gần giống* chuỗi, tha thứ sai lệch nhỏ | Metric chính, hợp scene-text (ViTextVQA) |
-| **Ablation** (ablation study) | Thí nghiệm *tắt/bật từng thành phần* để biết phần nào tạo cải thiện | ✅ Bắt buộc — bằng chứng cải tiến đến từ đâu |
-| **Error analysis** | Phân tích *model sai ở đâu, sai kiểu gì* | ✅ Bắt buộc — theo loại câu hỏi |
-| **Split** (train/val/test) | Chia dữ liệu thành phần học / phần dò / phần thi | Cố định để công bằng; seed 42 |
-| **Seed** (random seed) | Con số cố định để *chạy lại ra kết quả y hệt* | Seed 42, ghi vào mọi log |
-| **Reproducibility** | Khả năng *người khác chạy lại ra kết quả giống mình* | Nguyên tắc xuyên suốt đề tài |
-| **BLEU / CIDEr** | Metric cho câu sinh dài | ⚠️ Chỉ là chỉ số phụ, KHÔNG dùng làm chính |
+| **Baseline** | The reference system before any improvement | Every improvement is compared with it |
+| **EM** (Exact Match) | 1 if the normalised answer equals a gold answer, else 0 | Primary metric |
+| **VQA Accuracy** | The standard VQA score that credits agreement with several annotators | Primary metric |
+| **ANLS** (Average Normalized Levenshtein Similarity) | String similarity that tolerates small spelling differences | Primary metric, suited to scene text |
+| **Token-F1** | Overlap of answer tokens between prediction and gold | Secondary metric (comparison with published F1) |
+| **Ablation study** | Switching components on/off to see which one causes an improvement | Mandatory (OCR at train/test, LoRA rank/modules, epochs) |
+| **Error analysis** | Studying where and how the model fails | Mandatory (automatic + manual audit) |
+| **POPE / POPE-vi** | Polling-based object-probing evaluation of hallucination; POPE-vi is our Vietnamese version | Hallucination analysis (H4) |
+| **McNemar test** | Paired significance test for two systems scored on the same questions | Used for every EM comparison |
+| **Bootstrap CI95** | Confidence interval obtained by resampling questions (or images) | Used for ANLS and effect sizes |
+| **Pre-registered rule** | A decision rule written and committed before running the experiment | Prevents choosing conclusions after seeing results |
+| **Split** (train/dev/test) | Fixed partition of the data | Fixed files with sha256; seed 42 |
+| **Seed** | Fixed random number so a run can be repeated exactly | 42 (stability check with 43, 44) |
+| **Run signature** | A fingerprint of everything that affects a run | Blocks resuming a run with a different configuration |
+| **Reproducibility** | Others can rerun the work and obtain the same results | Guiding principle of the project |
+| **BLEU / CIDEr** | Metrics for long generated sentences | ⚠️ Secondary only, not used as primary metrics |
 
-## 6. Sản phẩm & công cụ
+## 6. Products and tools
 
-| Thuật ngữ (EN) | Nghĩa dễ hiểu | Vai trò trong ViVQA-VLM |
+| Term | Meaning | Role in ViVQA-VLM |
 |---|---|---|
-| **Prototype** | Bản demo *chạy được* để trình diễn, chưa cần hoàn hảo | Web: tải ảnh → hỏi tiếng Việt → nhận câu trả lời (W14) |
-| **Colab** (Google Colab) | Dịch vụ *mượn GPU* trên trình duyệt | Nơi chạy phần cần GPU |
-| **GPU / VRAM** | Card đồ họa / bộ nhớ của card | Tài nguyên khan hiếm; quyết định model chạy được hay không |
-| **`transformers`** (thư viện) | Thư viện Python để *nạp và chạy* model | Qwen3-VL cần bản `>= 4.57.0` |
-| **Gradio** | Thư viện dựng *giao diện web demo* nhanh | Dùng cho prototype |
+| **Prototype** | A working demo of the evaluated system | Gradio web app: upload a photo → ask in Vietnamese → answer + confidence + OCR evidence |
+| **Google Colab** | Browser-based notebooks with rented GPUs | L4 for training/eval, T4 for OCR caches |
+| **GPU / VRAM** | Graphics card / its memory | The scarce resource that drives the efficiency design |
+| **`transformers`** | Hugging Face library to load and run models | Pinned at 5.17.0 |
+| **Gradio** | Python library for quick web demos | Prototype interface |
 
-## 7. Học thuật & quy trình Capstone
+## 7. Academic and capstone process
 
-| Thuật ngữ (EN) | Nghĩa dễ hiểu | Vai trò trong ViVQA-VLM |
+| Term | Meaning | Role in ViVQA-VLM |
 |---|---|---|
-| **Thesis** | *Luận văn* — tài liệu viết dài trình bày toàn bộ nghiên cứu (vấn đề, phương pháp, kết quả, kết luận) | Sản phẩm viết chính, bằng tiếng Anh |
-| **Capstone (project)** | *Đồ án tốt nghiệp* tổng hợp mọi kiến thức đã học | Chính là môn/đề tài này (AIP491) |
-| **Defense** (thesis defense) | *Buổi bảo vệ*: trình bày trước hội đồng và trả lời câu hỏi | W15 — chặng cuối |
-| **Supervisor** | *Giảng viên hướng dẫn* | Assoc.Prof. Đặng Ngọc Minh Đức |
-| **Review** (Review 1 / Review 2) | *Buổi rà soát tiến độ* giữa kỳ, kiểm tra nhóm đi đúng hướng | W3 (Review 1), W7 (Review 2) |
-| **Faculty review** | *Hội đồng cấp Khoa* — mốc kiểm tra lớn, phần lớn nghiên cứu phải xong | W13 — mốc chính |
-| **Milestone** | *Cột mốc bắt buộc* trong lịch, không được dời | W3 · W7 · W13 · W15 |
-| **Deliverable** | *Sản phẩm phải nộp* ở mỗi giai đoạn (báo cáo, code, kết quả) | Có cả deliverable cá nhân và nhóm |
-| **Report (R1–R7)** | Các *báo cáo* theo khuôn mẫu, ghép dần thành thesis | R1 Intro … R4 Methodology … R6–7 Results |
-| **Literature review** | *Tổng quan tài liệu*: đọc & tổng hợp các paper đã có trước | Việc chính của W1–W2 |
-| **Research gap** | *Khoảng trống nghiên cứu* — chỗ chưa ai làm tốt | 4 gap của đề tài (G1–G4); phải có evidence |
-| **Research question (RQ)** | *Câu hỏi nghiên cứu* mà đồ án đặt ra để trả lời | Định hướng thí nghiệm |
-| **Hypothesis** | *Giả thuyết* — điều mình dự đoán, cần thí nghiệm kiểm chứng | Ví dụ: "thêm OCR sẽ tăng ANLS" |
-| **Contribution / Novelty** | *Đóng góp mới* — điểm khác biệt so với cái đã có | Bắt buộc ≥ 1 cải tiến kiểm chứng được |
-| **Methodology** | *Phương pháp* — chương mô tả *cách làm* (data, model, cách đánh giá) | Report 4 |
-| **Evaluation protocol** | *Giao thức đánh giá* — quy tắc chấm điểm thống nhất | Ghi rõ split, seed, phần cứng, thời gian |
-| **Preliminary results** | *Kết quả sơ bộ* ban đầu, chưa đầy đủ | Cần trình ở Review 2 (W7) |
-| **Human evaluation** | *Đánh giá bởi người* thay vì chỉ bằng máy | Phân tích thêm (nếu khả thi) |
-| **Reproducibility package** | *Gói tái lập*: code + adapter + config + log để người khác chạy lại | Bắt buộc nộp cuối kỳ |
-| **CLO** (Course Learning Outcome) | *Chuẩn đầu ra môn học* — kỹ năng phải đạt | Đồ án map vào CLO2–CLO10 |
-
----
-
-### Cách dùng file này
-- Mỗi khi gặp thuật ngữ mới trong lúc làm việc, thêm một dòng vào đúng nhóm.
-- Trước defense: đọc lướt cả bảng — nhớ kỹ **baseline** và **ablation** (hai từ "linh hồn" của đồ án).
-- Khi viết thesis tiếng Anh: có thể tạo bản *English-only* (bỏ cột tiếng Việt) để đưa vào phần *List of Terms / Abbreviations*.
+| **Thesis** | The written report of the whole study | Main written deliverable, in English |
+| **Capstone project** | The graduation project | This project (AIP491) |
+| **Defense** | Presentation and Q&A in front of the committee | Final milestone |
+| **Supervisor** | The academic advisor | Assoc. Prof. Đặng Ngọc Minh Đức |
+| **Review 1 / Review 2** | Progress reviews during the term | Week 3 (Review 1), Week 7 (Review 2) |
+| **Research gap** | What existing work does not yet do well | Four gaps (G1–G4), each backed by evidence |
+| **Research question / hypothesis** | The question the study answers / the prediction tested | e.g. "adding the OCR text to the prompt improves EM on ViTextVQA" |
+| **Contribution** | What is new compared with existing work | At least one verified improvement over the baseline |
+| **Reproducibility package** | Code + adapters + configs + logs so that others can rerun the work | Submitted at the end of the term |

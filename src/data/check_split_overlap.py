@@ -1,20 +1,20 @@
 """
-check_split_overlap.py — Kiểm tra rò rỉ dữ liệu (data leakage) giữa train/dev và test.
+check_split_overlap.py — Checks for data leakage between train/dev and test.
 
-Vấn đề: B2 (QLoRA 1 epoch) tăng EM ViVQA từ 0,22 lên 0,74. Mức tăng lớn như vậy phải loại trừ
-khả năng test "lọt" vào train trước khi tin. Script đo, KHÔNG sửa dữ liệu:
-    1. Ảnh trùng giữa các split (cùng tên file ảnh).
-    2. Câu hỏi trùng nguyên văn (sau chuẩn hoá) giữa train và test, và cặp (câu hỏi, đáp án) trùng.
-    3. Độ phủ đáp án: bao nhiêu % câu test có đáp án chuẩn đã xuất hiện trong tập đáp án train
-       (đo mức "từ vựng đóng" của dataset — giải thích vì sao học định dạng đáp án lại tăng mạnh).
-    4. Top đáp án train vs test.
+Problem: B2 (QLoRA, 1 epoch) raises ViVQA EM from 0.22 to 0.74. Before trusting such a large gain we must rule out
+that test data "leaked" into train. The script measures, it does NOT modify data:
+    1. Images shared between splits (same image file name).
+    2. Questions identical verbatim (after normalisation) between train and test, and identical (question, answer) pairs.
+    3. Answer coverage: what % of test questions have a gold answer that appears in the set of training answers
+       (measures how "closed-vocabulary" the dataset is — explains why learning the answer format helps so much).
+    4. Top answers in train vs test.
 
-Chạy (máy local hoặc Colab):
+Run (local machine or Colab):
     python -m src.data.check_split_overlap --data_dir "G:/My Drive/ViVQA-VLM/data/vivqa" \
         --splits train val test --out experiments/W07_data_checks/vivqa_split_overlap.json
     python -m src.data.check_split_overlap --data_dir "G:/My Drive/ViVQA-VLM/data/vitextvqa_official" \
         --splits train dev test --out experiments/W07_data_checks/vitextvqa_split_overlap.json
-Kiểm thử: python -m src.data.check_split_overlap --selftest
+Test: python -m src.data.check_split_overlap --selftest
 """
 from __future__ import annotations
 
@@ -92,15 +92,15 @@ def _selftest() -> None:
     q = r["question_overlap_with_test"]["train"]
     assert q["test_questions_seen_verbatim"] == 1 and q["test_question_answer_pairs_seen"] == 1, q
     assert q["same_image_and_question"] == 0
-    assert r["test_answer_in_train_vocab"]["covered"] == 1     # "đen" (sau bỏ "màu ") có trong train
+    assert r["test_answer_in_train_vocab"]["covered"] == 1     # "đen" (after removing "màu ") appears in train
     print("SELFTEST OK")
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Kiểm tra rò rỉ train/dev -> test (chỉ đọc).")
+    ap = argparse.ArgumentParser(description="Check train/dev -> test leakage (read-only).")
     ap.add_argument("--data_dir")
     ap.add_argument("--splits", nargs="+", default=["train", "val", "test"],
-                    help="Tên file split (không đuôi .json); split CUỐI là test")
+                    help="Split file names (without .json); the LAST split is test")
     ap.add_argument("--out", default=None)
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()

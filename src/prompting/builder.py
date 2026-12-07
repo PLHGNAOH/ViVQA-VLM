@@ -1,42 +1,42 @@
 """
-builder.py — Xây dựng prompt đa phương thức cho VLM.
+builder.py — Builds the multimodal prompt for the VLM.
 
-VÌ SAO MODULE NÀY QUAN TRỌNG VỚI CAPSTONE:
-    PDF bắt buộc ablation study gồm: zero-shot vs prompt-optimized vs LoRA;
-    with/without OCR; with/without RAG. Ý tưởng thiết kế cốt lõi: TẤT CẢ các
-    ablation ở tầng input này chỉ khác nhau ở PROMPT — cùng model, cùng seed,
-    cùng split. Nhờ đó so sánh "under identical conditions" như PDF đòi hỏi.
+WHY THIS MODULE MATTERS FOR THE CAPSTONE:
+    The project brief requires an ablation study: zero-shot vs prompt-optimized vs LoRA;
+    with/without OCR; with/without RAG. Core design idea: ALL input-level
+    ablations differ ONLY in the PROMPT — same model, same seed,
+    same split. This gives comparisons "under identical conditions" as the brief requires.
 
-    Model không đổi -> chỉ đổi `mode` -> ra một dòng trong bảng ablation.
+    The model does not change -> only `mode` changes -> one row of the ablation table.
 
-Luồng dùng:
+Usage:
     text = build_prompt(question, mode="ocr", ocr_texts=[...])
-    messages = to_chat_messages(image, text)          # định dạng chat của Qwen2.5-VL
+    messages = to_chat_messages(image, text)          # Qwen2.5-VL chat format
     inputs = processor.apply_chat_template(messages, ...)
 """
 from __future__ import annotations
 from typing import List, Optional
 
 
-# Các chế độ prompt hợp lệ (khớp với mục prompting.mode trong config)
+# Valid prompt modes (match prompting.mode in the config)
 VALID_MODES = {"zero_shot", "prompt_optimized", "ocr", "rag", "ocr_rag", "few_shot"}
 OCR_MODES = {"ocr", "ocr_rag"}
 
-# W08 OCR-enhanced prompting: mẫu dòng chèn văn bản OCR (chọn trên dev, ghi vào run_signature).
-#   v1 : trung tính.
-#   v2 : báo trước OCR có thể sai -> model không chép mù khi OCR đọc nhầm dấu/chữ.
+# W08 OCR-enhanced prompting: template of the inserted OCR text line (selected on dev, written to run_signature).
+#   v1 : neutral.
+#   v2 : warns that OCR may be wrong -> the model does not copy blindly when OCR misreads diacritics/characters.
 OCR_TEMPLATES = {
     "v1": "Văn bản đọc được trong ảnh: {ocr}",
     "v2": "Văn bản OCR trích từ ảnh (có thể sai chính tả hoặc thiếu dấu): {ocr}",
 }
 OCR_JOINER = " | "
 
-# W07 few-shot control: tiêu đề khối ví dụ (CHỈ chữ, không kèm ảnh của ví dụ) — mục đích duy nhất là
-# cho model thấy ĐỊNH DẠNG đáp án của dataset (ngắn, đúng chữ), để tách "học định dạng" khỏi QLoRA.
+# W07 few-shot control: header of the example block (text ONLY, without the example images) — its only purpose is
+# show the model the dataset's answer FORMAT (short, exact words), to separate "learning the format" from QLoRA.
 FEW_SHOT_HEADER = "Một số ví dụ về cách viết đáp án (không kèm ảnh của các ví dụ):"
 
-# Câu chỉ dẫn hệ thống: ép model trả lời NGẮN, bằng tiếng Việt -> hợp metric EM/VQA-Acc.
-# (Trả lời lan man sẽ trượt EM dù ý đúng — nên ràng buộc độ dài ngay từ prompt.)
+# System instruction: forces the model to answer SHORTLY, in Vietnamese -> fits the EM/VQA-Acc metrics.
+# (Rambling answers fail EM even when the meaning is right — constrain the length in the prompt itself.)
 _SYSTEM_VI = (
     "Bạn là trợ lý hỏi đáp hình ảnh tiếng Việt. "
     "Hãy trả lời thật NGẮN GỌN và CHÍNH XÁC bằng tiếng Việt, "
@@ -53,60 +53,60 @@ def build_prompt(
     ocr_template: str = "v1",
 ) -> str:
     """
-    Ghép phần TEXT của prompt theo chế độ ablation.
+    Build the TEXT part of the prompt for the given ablation mode.
 
     Args:
-        question: câu hỏi tiếng Việt.
-        mode: một trong VALID_MODES.
-            - zero_shot      : chỉ câu hỏi (baseline thô).
-            - prompt_optimized: thêm chỉ dẫn định dạng, vẫn không dùng OCR/RAG.
-            - ocr            : chèn văn bản OCR đọc được trong ảnh (cho ViTextVQA).
-            - rag            : chèn ngữ cảnh truy hồi (retrieval).
-            - ocr_rag        : dùng cả hai.
-        ocr_texts: list chuỗi do PaddleOCR/VietOCR trích (Bước 3 sẽ cache sẵn).
-        retrieved_context: đoạn văn bản do module RAG cung cấp.
-        examples: (chỉ mode few_shot) list {"question", "answer"} lấy từ TRAIN — ví dụ định dạng đáp án.
-        ocr_template: khoá trong OCR_TEMPLATES (chỉ dùng ở mode ocr / ocr_rag).
+        question: the Vietnamese question.
+        mode: one of VALID_MODES.
+            - zero_shot      : the question only (raw baseline).
+            - prompt_optimized: adds a format instruction, still no OCR/RAG.
+            - ocr            : inserts the OCR text read from the image (for ViTextVQA).
+            - rag            : inserts retrieved context.
+            - ocr_rag        : uses both.
+        ocr_texts: list of strings extracted by PaddleOCR/VietOCR (cached by step 3).
+        retrieved_context: text provided by the RAG module.
+        examples: (few_shot mode only) list of {"question", "answer"} from TRAIN — answer-format examples.
+        ocr_template: key in OCR_TEMPLATES (only used in the ocr / ocr_rag modes).
 
     Returns:
-        Chuỗi prompt hoàn chỉnh (chưa gắn ảnh).
+        The complete prompt string (image not attached yet).
     """
     if mode not in VALID_MODES:
-        raise ValueError(f"mode='{mode}' không hợp lệ. Chọn trong {VALID_MODES}.")
+        raise ValueError(f"mode='{mode}' is invalid. Choose from {VALID_MODES}.")
 
     parts: List[str] = []
 
-    # 0) few_shot: khối ví dụ (chỉ chữ) + câu hỏi theo đúng khuôn của ví dụ.
+    # 0) few_shot: example block (text only) + the question in exactly the format of the examples.
     if mode == "few_shot":
         if not examples:
-            raise ValueError("mode='few_shot' cần examples (list {question, answer} từ train)")
+            raise ValueError("mode='few_shot' requires examples (list of {question, answer} from train)")
         parts.append(FEW_SHOT_HEADER)
         for e in examples:
             parts.append(f"Câu hỏi: {e['question']}\nTrả lời: {e['answer']}")
         parts.append(f"Câu hỏi: {question}\nTrả lời:")
         return "\n".join(parts)
 
-    # 1) Chèn bằng chứng OCR (chế độ ocr / ocr_rag) — đặt TRƯỚC câu hỏi để model
-    #    coi đây là ngữ cảnh khi đọc chữ trong ảnh. Đây chính là "OCR-enhanced prompting".
-    #    Ảnh không có chữ (OCR rỗng) -> KHÔNG chèn gì -> prompt trùng hệt zero-shot.
+    # 1) Insert OCR evidence (ocr / ocr_rag modes) — placed BEFORE the question so the model
+    #    treat it as context when reading text in the image. This is "OCR-enhanced prompting".
+    #    Image without text (empty OCR) -> insert NOTHING -> the prompt is identical to zero-shot.
     if mode in OCR_MODES and ocr_texts:
         if ocr_template not in OCR_TEMPLATES:
-            raise ValueError(f"ocr_template='{ocr_template}' không hợp lệ. Chọn trong {sorted(OCR_TEMPLATES)}.")
+            raise ValueError(f"ocr_template='{ocr_template}' is invalid. Choose from {sorted(OCR_TEMPLATES)}.")
         joined = OCR_JOINER.join(t.strip() for t in ocr_texts if t and t.strip())
         if joined:
             parts.append(OCR_TEMPLATES[ocr_template].format(ocr=joined))
 
-    # 2) Chèn ngữ cảnh truy hồi (chế độ rag / ocr_rag)
+    # 2) Insert retrieved context (rag / ocr_rag modes)
     if mode in ("rag", "ocr_rag") and retrieved_context:
         parts.append(f"Ngữ cảnh tham khảo: {retrieved_context.strip()}")
 
-    # 3) Câu hỏi + chỉ dẫn định dạng.
-    #    W08: mode "ocr" dùng ĐÚNG dòng câu hỏi của zero_shot -> ablation "có / không OCR" chỉ khác
-    #    đúng MỘT dòng OCR. (Bản trước W08 thêm cả chỉ dẫn "Trả lời ngắn gọn..." -> lẫn 2 biến.)
+    # 3) Question + format instruction.
+    #    W08: mode "ocr" uses EXACTLY the question line of zero_shot -> the "with / without OCR" ablation differs only by
+    #    exactly ONE OCR line. (The pre-W08 version also added the instruction "Trả lời ngắn gọn..." -> two variables mixed.)
     if mode in ("zero_shot", "ocr"):
         parts.append(f"Câu hỏi: {question}")
     else:
-        # prompt_optimized và các chế độ có augmentation đều thêm ràng buộc đầu ra.
+        # prompt_optimized and the augmentation modes all add the output constraint.
         parts.append(f"Câu hỏi: {question}\nTrả lời ngắn gọn bằng tiếng Việt:")
 
     return "\n".join(parts)
@@ -114,16 +114,16 @@ def build_prompt(
 
 def prompt_for_sample(sample: dict, prompting: dict) -> str:
     """
-    Prompt của MỘT mẫu theo mục `prompting` của config — hàm DUY NHẤT dùng cho cả train
-    (train_qlora collate) lẫn eval (run_eval) -> prompt lúc train trùng hệt lúc eval.
+    Prompt of ONE sample according to the `prompting` section of the config — the ONLY function used for both training
+    (train_qlora collate) and eval (run_eval) -> the training prompt is identical to the eval prompt.
 
-    Mode OCR: mẫu phải có khoá "ocr_texts" (gắn bởi src.data.ocr.attach_ocr, có thể là list rỗng).
-    Thiếu khoá -> báo lỗi, KHÔNG âm thầm rơi về prompt zero-shot.
+    OCR mode: the sample must have the key "ocr_texts" (attached by src.data.ocr.attach_ocr, may be an empty list).
+    Missing key -> error; it NEVER silently falls back to the zero-shot prompt.
     """
     mode = prompting["mode"]
     if mode in OCR_MODES and "ocr_texts" not in sample:
-        raise ValueError(f"mode='{mode}' nhưng mẫu {sample.get('question_id')} chưa có 'ocr_texts' "
-                         f"(chưa gắn OCR cache?)")
+        raise ValueError(f"mode='{mode}' but sample {sample.get('question_id')} has no 'ocr_texts' "
+                         f"(OCR cache not attached?)")
     return build_prompt(sample["question"], mode=mode, ocr_texts=sample.get("ocr_texts"),
                         examples=prompting.get("few_shot_examples"),
                         ocr_template=(prompting.get("ocr") or {}).get("template", "v1"))
@@ -131,11 +131,11 @@ def prompt_for_sample(sample: dict, prompting: dict) -> str:
 
 def to_chat_messages(image, prompt_text: str, system: str = _SYSTEM_VI) -> list:
     """
-    Bọc (ảnh, prompt_text) vào định dạng "messages" của Qwen2.5-VL.
+    Wrap (image, prompt_text) into the Qwen2.5-VL "messages" format.
 
-    'image' có thể là PIL.Image hoặc đường dẫn/URL — processor của Qwen chấp nhận cả hai.
-    Với backbone khác (BLIP-2/Florence-2) cấu trúc messages sẽ khác; tách hàm riêng
-    ở đây để chỉ cần sửa 1 chỗ khi đổi model.
+    'image' may be a PIL.Image or a path/URL — Qwen's processor accepts both.
+    Other backbones (BLIP-2/Florence-2) use a different messages structure; this is a separate
+    function so only one place needs to change when the model changes.
     """
     return [
         {"role": "system", "content": system},
@@ -152,27 +152,27 @@ def to_chat_messages(image, prompt_text: str, system: str = _SYSTEM_VI) -> list:
 def _selftest() -> None:
     q = "Trên tấm biển ghi chữ gì?"
     zs = build_prompt(q)
-    assert zs == "Câu hỏi: Trên tấm biển ghi chữ gì?", zs                     # B1/B2 KHÔNG đổi
+    assert zs == "Câu hỏi: Trên tấm biển ghi chữ gì?", zs                     # B1/B2 do NOT change
     o = build_prompt(q, mode="ocr", ocr_texts=[" CẤM ĐỖ XE ", "", "24/24"])
-    assert o == "Văn bản đọc được trong ảnh: CẤM ĐỖ XE | 24/24\n" + zs, o     # khác zero-shot đúng 1 dòng
-    assert build_prompt(q, mode="ocr", ocr_texts=[]) == zs                    # ảnh không chữ -> = zero-shot
+    assert o == "Văn bản đọc được trong ảnh: CẤM ĐỖ XE | 24/24\n" + zs, o     # differs from zero-shot by exactly 1 line
+    assert build_prompt(q, mode="ocr", ocr_texts=[]) == zs                    # image without text -> = zero-shot
     assert build_prompt(q, mode="ocr", ocr_texts=None) == zs
     assert build_prompt(q, mode="ocr", ocr_texts=["A"], ocr_template="v2").startswith("Văn bản OCR trích từ ảnh")
     try:
         build_prompt(q, mode="ocr", ocr_texts=["A"], ocr_template="v9")
-        raise AssertionError("không chặn template lạ")
+        raise AssertionError("unknown template not blocked")
     except ValueError:
         pass
-    # prompt_optimized giữ nguyên hành vi cũ
+    # prompt_optimized keeps the old behaviour
     assert build_prompt(q, mode="prompt_optimized").endswith("\nTrả lời ngắn gọn bằng tiếng Việt:")
-    # prompt_for_sample: train và eval dùng chung; mode OCR thiếu ocr_texts -> lỗi
+    # prompt_for_sample: shared by train and eval; OCR mode without ocr_texts -> error
     s = {"question_id": "t1", "question": q}
     assert prompt_for_sample(s, {"mode": "zero_shot"}) == zs
     assert prompt_for_sample({**s, "ocr_texts": ["A"]}, {"mode": "ocr", "ocr": {"template": "v1"}}) == \
         "Văn bản đọc được trong ảnh: A\n" + zs
     try:
         prompt_for_sample(s, {"mode": "ocr"})
-        raise AssertionError("không chặn mẫu thiếu ocr_texts")
+        raise AssertionError("sample missing ocr_texts not blocked")
     except ValueError:
         pass
     print("builder SELFTEST OK")

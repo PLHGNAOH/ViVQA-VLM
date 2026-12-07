@@ -1,8 +1,12 @@
-# src/adaptation — LoRA/QLoRA, prompting, RAG
+# src/adaptation — LoRA / QLoRA training
 
-> **Ràng buộc cứng (PEFT-only):** CHỈ được dùng PEFT — LoRA hoặc QLoRA (4-bit / 8-bit).
-> **KHÔNG** full fine-tuning toàn bộ VLM. Mọi cải tiến phải so với baseline đã reproduce, **cùng dataset split, cùng seed, cùng hardware protocol**.
-> Runtime mục tiêu: Google Colab Pro/Premium hoặc GPU server trường.
+> **Hard constraint (PEFT-only):** only PEFT is allowed — LoRA or QLoRA (4-bit / 8-bit).
+> **NO** full fine-tuning of the VLM. Every improvement is compared with the reproduced baseline on the **same dataset split, same seed, same hardware protocol**.
+> Target runtime: Google Colab Pro/Premium or a university GPU server.
 
+| File | Purpose |
+|---|---|
+| `train_qlora.py` | QLoRA (4-bit NF4) training of Qwen2.5-VL on ViVQA / ViTextVQA, with OCR-aware prompts (`--mode ocr`), mixed datasets (`--mix`, shared adapter SH), resumable checkpoints and a run signature |
+| `lora_targets.py` | LoRA target-module presets (attention-only q/k/v/o, all-linear in the LLM) + a check that LoRA never leaks into the vision encoder |
 
-Adapter weights → `adapters/` (không commit file lớn). Config → `configs/`.
+Adapter weights → `adapters/` on Drive (large files are not committed). Config → `configs/qwen_lora.yaml`.

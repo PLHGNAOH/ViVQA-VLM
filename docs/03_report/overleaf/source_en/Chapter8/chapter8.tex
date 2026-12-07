@@ -44,7 +44,7 @@ result (25.48 EM). On ViVQA, QLoRA raises EM from 22.09 to 76.64.
   \item[RQ2.] \textit{How much does QLoRA improve without full fine-tuning?}
   QLoRA increases EM by 21.1 points on ViTextVQA and 54.6 points on ViVQA (the official model
   C3), with only 0.196\% of the parameters, one L4 GPU, at most 12.75 hours of training and a
-  peak VRAM below 8.4~GB. The gain comes mainly from learning the right answer format and is
+  peak training VRAM below 8.4~GB. The gain comes mainly from learning the right answer format and is
   not due to image leakage: on the clean test set, the gain is still 44.1 points (H1
   supported).
 
@@ -118,7 +118,9 @@ with only one seed; EM is too strict towards answers that are correct in meaning
 differently; the quality of Vietnamese scene-text OCR is a bottleneck; the ANLS threshold of H2
 was not reached; F1 on POPE-vi hides the false-alarm rate; the comparison with published results
 depends on the paper's answer normalisation; and the final manual review had only one
-annotator.
+annotator. In addition, the comparison models are limited to the Qwen family and the published
+results (Table~\ref{tab:res-compare}), and the real-world check covers only 20 photos taken by
+the team.
 
 %********************************** Section 8.5 ********************************
 \section{Future work}
@@ -140,7 +142,9 @@ annotator.
   \item \textbf{Confidence calibration} (e.g.\ temperature scaling) so that the prototype can
   show probabilities instead of levels.
   \item \textbf{More seeds for the main models} and newer base models under the same evaluation
-  protocol.
+  protocol, including other model families as comparison models.
+  \item \textbf{A larger field test} of the prototype with photos and questions collected
+  from users outside the team.
 \end{enumerate}
 
 The results of this thesis show that a team with limited resources can still adapt a large VLM

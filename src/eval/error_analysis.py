@@ -1,32 +1,32 @@
 """
-error_analysis.py — Error analysis của HAI MÔ HÌNH CHÍNH THỨC (W12): B3-full (ViTextVQA) và C3 (ViVQA).
+error_analysis.py — Error analysis of the TWO OFFICIAL MODELS (W12): B3-full (ViTextVQA) and C3 (ViVQA).
 
-Vấn đề: đã có EM theo loại câu hỏi (W11) và audit tay 200 lỗi của B2 (W07, mô hình cũ), nhưng chưa biết
-lỗi của mô hình chính thức đến từ đâu: OCR không đưa được đáp án vào prompt, hay model có đáp án trong OCR mà
-vẫn chọn sai. Luật ghi trước: docs/W12/README.md, mục "Error analysis". CHỈ MÔ TẢ, không có phán quyết.
+Problem: we already had EM by question type (W11) and a manual audit of 200 B2 errors (W07, an older model), but we did not know
+where the official models' errors come from: OCR failing to bring the answer into the prompt, or the model having the answer in the OCR
+and still choosing wrongly. Pre-registered rule: docs/W12/README.md, section "Error analysis". DESCRIPTIVE ONLY, no verdict.
 
-Phân tích (mọi định nghĩa cố định trước khi chạy):
-  ViTextVQA full test (10.028 câu) — B1, B2, B3-full:
-    A1  kiểu lỗi (answer_format.error_bucket: tone / truncated / extended / near_miss / other) của từng run
-    A2  nguồn lỗi của B3-full × kiểu lỗi × loại câu hỏi (qt-v1). Trạng thái OCR của câu (văn bản OCR ĐÚNG phần
-        đã vào prompt: VietOCR · max_chars 600 · min_conf 0):
-          has_answer        đáp án gold là một cụm từ trong văn bản OCR
-          wrong_diacritics  chỉ khớp khi bỏ dấu cả hai phía (OCR đọc đúng chữ, sai dấu)
-          answer_missing    OCR có chữ nhưng không chứa đáp án
-          no_text           ảnh không đọc ra chữ nào
-        Nguồn lỗi (câu B3-full sai EM):
-          ocr_upstream      trạng thái OCR ≠ has_answer -> OCR không đưa đáp án vào prompt
-          model_wrong_span  has_answer và câu trả lời là một cụm trong OCR -> chép SAI đoạn
-          model_outside_ocr has_answer và câu trả lời không nằm trong OCR -> bỏ qua OCR / tự sinh
-    A3  chuyển trạng thái B2 -> B3-full (ghép cặp): sửa được / làm hỏng / cùng đúng / cùng sai, theo trạng thái OCR;
-        với câu bị làm hỏng: % câu trả lời nằm trong OCR (proxy "OCR làm phân tâm")
-  ViVQA test (3.001 câu) — B1, C1, C3:
-    V1  kiểu lỗi từng run; kiểu lỗi C3 × loại câu hỏi (4 loại có sẵn)
-    V2  10 cặp (gold -> dự đoán) sai nhiều nhất của C3 theo loại câu hỏi
-    V3  tách theo ảnh đã thấy / chưa thấy lúc train (stratify_by_overlap, train + val), B1 vs C3
-  Ứng viên ví dụ định tính (bước 6): chọn tất định (seed 42), tối đa 5 câu / nhóm.
+Analyses (all definitions fixed before running):
+  ViTextVQA full test (10,028 questions) — B1, B2, B3-full:
+    A1  error type (answer_format.error_bucket: tone / truncated / extended / near_miss / other) of each run
+    A2  error source of B3-full × error type × question type (qt-v1). OCR status of a question (the OCR text EXACTLY as it
+        entered the prompt: VietOCR · max_chars 600 · min_conf 0):
+          has_answer        the gold answer is a phrase in the OCR text
+          wrong_diacritics  matches only when diacritics are removed on both sides (OCR read the letters, wrong diacritics)
+          answer_missing    OCR has text but not the answer
+          no_text           no text read from the image
+        Error source (B3-full EM-wrong questions):
+          ocr_upstream      OCR status ≠ has_answer -> OCR did not bring the answer into the prompt
+          model_wrong_span  has_answer and the answer is a phrase in the OCR -> copied the WRONG span
+          model_outside_ocr has_answer and the answer is not in the OCR -> ignored the OCR / generated freely
+    A3  B2 -> B3-full transitions (paired): fixed / broken / both right / both wrong, by OCR status;
+        for broken questions: % of answers found in the OCR (proxy for "OCR distraction")
+  ViVQA test (3,001 questions) — B1, C1, C3:
+    V1  error type of each run; C3 error type × question type (the 4 built-in types)
+    V2  the 10 most frequent wrong (gold -> prediction) pairs of C3 by question type
+    V3  split by images seen / unseen in training (stratify_by_overlap, train + val), B1 vs C3
+  Candidate qualitative examples (step 6): deterministic choice (seed 42), at most 5 questions per group.
 
-Chạy (local, đọc Drive qua Google Drive for desktop):
+Run (local, reading Drive through Google Drive for desktop):
     python -m src.eval.error_analysis --exp_root experiments \
         --vitext_test "G:/My Drive/ViVQA-VLM/data/vitextvqa_official/test.json" \
         --vitext_ocr "G:/My Drive/ViVQA-VLM/data/vitextvqa_official/ocr/paddledet_vietocr.json" \
@@ -57,7 +57,7 @@ from src.eval.stratify_by_overlap import stratify  # noqa: E402
 
 SEED = 42
 N_EXAMPLES = 5
-OCR_MAX_CHARS, OCR_MIN_CONF = 600, 0.0            # = thiết lập OCR chốt W08 (ocr_selection.json)
+OCR_MAX_CHARS, OCR_MIN_CONF = 600, 0.0            # = OCR settings frozen in W08 (ocr_selection.json)
 OCR_STATUS = ("has_answer", "wrong_diacritics", "answer_missing", "no_text")
 SOURCES = ("ocr_upstream", "model_wrong_span", "model_outside_ocr")
 TRANSITIONS = ("fixed", "broken", "both_right", "both_wrong")
@@ -70,11 +70,11 @@ RUNS = {
               "C1": "W07_B2_eval_qlora_r16_ep1_vivqa_test_bf16_L4_seed42",
               "C3": "W09_C3_eval_qlora_r16_vivqa_test_bf16_L4_seed42"},
 }
-TEST2000_B1 = "W07_B1_zeroshot_qwen25vl_vitextvqa_test2000_bf16_L4_seed42"   # để gộp loại câu hỏi như W11
+TEST2000_B1 = "W07_B1_zeroshot_qwen25vl_vitextvqa_test2000_bf16_L4_seed42"   # to merge question types as in W11
 
 
 # =============================================================================
-# Tiện ích
+# Utilities
 # =============================================================================
 def _load(path: str) -> Any:
     with open(path, encoding="utf-8") as fp:
@@ -106,7 +106,7 @@ def is_right(r: Dict[str, Any]) -> bool:
 
 
 def ocr_text_of(entry: Dict[str, Any]) -> str:
-    """Văn bản OCR ĐÚNG phần đã vào prompt (cắt 600 ký tự, giữ thứ tự đọc), đã chuẩn hoá để tìm cụm từ."""
+    """EXACTLY the OCR text that went into the prompt (cut at 600 characters, reading order kept), normalised for phrase search."""
     texts, _ = lines_to_texts(entry, OCR_MAX_CHARS, OCR_MIN_CONF)
     return norm(" | ".join(texts))
 
@@ -157,9 +157,9 @@ def _check_aligned(runs: Dict[str, List[Dict[str, Any]]], n_expect: Optional[int
         if ids is None:
             ids = q
         elif q != ids:
-            raise ValueError(f"{k}: thứ tự question_id khác run đầu -> DỪNG, báo Claude")
+            raise ValueError(f"{k}: question_id order differs from the first run -> STOP, report for review")
     if n_expect is not None and len(ids) != n_expect:
-        raise ValueError(f"cần {n_expect} câu, có {len(ids)}")
+        raise ValueError(f"expected {n_expect} questions, got {len(ids)}")
     return ids
 
 
@@ -177,14 +177,14 @@ def analyze_vitext(runs: Dict[str, List[Dict[str, Any]]], test: List[Dict[str, A
     by_id = {str(t["question_id"]): t for t in test}
     missing = [i for i in ids if i not in by_id]
     if missing:
-        raise ValueError(f"{len(missing)} câu dự đoán không có trong file test, vd {missing[:3]}")
+        raise ValueError(f"{len(missing)} predicted questions are not in the test file, e.g. {missing[:3]}")
     imgs = cache["images"]
     rows = []
     for k, qid in enumerate(ids):
         t = by_id[qid]
         key = os.path.basename(str(t["image"]))
         if key not in imgs:
-            raise KeyError(f"ảnh {key} không có trong OCR cache")
+            raise KeyError(f"image {key} is not in the OCR cache")
         txt = ocr_text_of(imgs[key])
         b2, b3 = runs["B2"][k], runs["B3full"][k]
         st = ocr_status(txt, b3["answers"])
@@ -263,7 +263,7 @@ def analyze_vivqa(runs: Dict[str, List[Dict[str, Any]]], test: List[Dict[str, An
 
 
 # =============================================================================
-# Báo cáo
+# Report
 # =============================================================================
 def report(s: Dict[str, Any]) -> str:
     vt, vv = s["vitext"], s["vivqa"]
@@ -320,10 +320,10 @@ def run_all(exp_root: str, vitext_test: str, vitext_ocr: str, vivqa_dir: str) ->
     vivqa_test = os.path.join(vivqa_dir, "test.json")
     for path, meta in ((vitext_test, meta_b3), (vivqa_test, meta_c3)):
         if _sha256(path) != meta["data_file_sha256"]:
-            raise ValueError(f"{path} khác file test của run gốc (sha256) -> DỪNG, báo Claude")
+            raise ValueError(f"{path} differs from the original run's test file (sha256) -> STOP, report for review")
     o = meta_b3.get("ocr") or {}
     if (o.get("max_chars"), o.get("min_conf"), o.get("template")) != (OCR_MAX_CHARS, OCR_MIN_CONF, "v1"):
-        raise ValueError(f"thiết lập OCR của B3-full khác hằng số trong script: {o}")
+        raise ValueError(f"the OCR settings of B3-full differ from the constants in the script: {o}")
     t2000 = _load(os.path.join(exp_root, TEST2000_B1, "predictions.json"))
     tmap = merged_types(Counter(classify(r["question"]) for r in t2000))
     _check_aligned(preds["vitext"], 10028)
@@ -341,21 +341,21 @@ def run_all(exp_root: str, vitext_test: str, vitext_ocr: str, vivqa_dir: str) ->
 
 
 # =============================================================================
-# Kiểm thử offline
+# Offline tests
 # =============================================================================
 def _selftest() -> None:
-    # (a) trạng thái OCR + nguồn lỗi
+    # (a) OCR status + error source
     assert ocr_status(norm("Phở Sưa | 0909 123 456"), ["0909 123 456"]) == "has_answer"
     assert ocr_status(norm("Pho Sua"), ["phở sưa"]) == "wrong_diacritics"
     assert ocr_status(norm("Bánh mì"), ["phở"]) == "answer_missing"
     assert ocr_status("", ["phở"]) == "no_text"
-    assert ocr_status(norm("bán phở"), ["an"]) == "answer_missing", "không khớp nửa từ"
+    assert ocr_status(norm("bán phở"), ["an"]) == "answer_missing", "no partial-word match"
     assert pred_in_ocr(norm("Phở Sưa | Bánh mì"), "bánh mì") and not pred_in_ocr(norm("Phở"), "")
     assert error_source("has_answer", True) == "model_wrong_span" and error_source("has_answer", False) == "model_outside_ocr"
     assert error_source("no_text", True) == "ocr_upstream"
     assert [transition(a, b) for a, b in ((0, 1), (1, 0), (1, 1), (0, 0))] == list(TRANSITIONS)
     print("ocr status + source OK")
-    # (b) ViTextVQA trên dữ liệu giả
+    # (b) ViTextVQA on synthetic data
     cache = {"images": {"a.jpg": {"lines": [{"text": "Phở Sưa", "conf": 0.9}, {"text": "0909 123", "conf": 0.9}]},
                         "b.jpg": {"lines": []},
                         "c.jpg": {"lines": [{"text": "Pho Sua", "conf": 0.9}]}}}
@@ -379,11 +379,11 @@ def _selftest() -> None:
     assert v["examples"]["ocr_distraction"][0]["qid"] == "q1" and v["examples"]["ocr_fixed"][0]["qid"] == "q2"
     try:
         analyze_vitext({**runs, "B2": runs["B2"][::-1]}, test, cache, tmap)
-        raise AssertionError("không chặn lệch thứ tự")
+        raise AssertionError("order mismatch not blocked")
     except ValueError:
         pass
     print("vitext OK")
-    # (c) ViVQA trên dữ liệu giả
+    # (c) ViVQA on synthetic data
     tv = [{"question_id": "tr1", "question": "màu của xe là gì", "answers": ["đỏ"], "image": "i1.jpg", "question_type": "color"}]
     te = [{"question_id": "t1", "question": "màu của áo là gì", "answers": ["xanh"], "image": "i1.jpg", "question_type": "color"},
           {"question_id": "t2", "question": "có bao nhiêu con mèo", "answers": ["2"], "image": "i2.jpg", "question_type": "number"}]
@@ -397,7 +397,7 @@ def _selftest() -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Error analysis mô hình chính thức (W12, chỉ mô tả)")
+    ap = argparse.ArgumentParser(description="Error analysis of the official model (W12, descriptive only)")
     ap.add_argument("--exp_root", default=os.path.join(REPO_ROOT, "experiments"))
     ap.add_argument("--vitext_test")
     ap.add_argument("--vitext_ocr")
@@ -406,14 +406,14 @@ def main() -> int:
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     try:
-        sys.stdout.reconfigure(encoding="utf-8")       # console Windows cp1252 không in được tiếng Việt
+        sys.stdout.reconfigure(encoding="utf-8")       # the Windows cp1252 console cannot print Vietnamese
     except Exception:
         pass
     if a.selftest:
         _selftest()
         return 0
     if not (a.vitext_test and a.vitext_ocr and a.vivqa_dir and a.out):
-        ap.error("cần --vitext_test --vitext_ocr --vivqa_dir --out (hoặc --selftest)")
+        ap.error("--vitext_test --vitext_ocr --vivqa_dir --out are required (or --selftest)")
     s = run_all(a.exp_root, a.vitext_test, a.vitext_ocr, a.vivqa_dir)
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "error_analysis_summary.json"), "w", encoding="utf-8", newline="\n") as fp:

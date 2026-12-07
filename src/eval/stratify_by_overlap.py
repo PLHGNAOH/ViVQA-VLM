@@ -1,27 +1,27 @@
 """
-stratify_by_overlap.py — Tách kết quả B1/B2 theo mức "đã thấy trong train" của từng câu test.
+stratify_by_overlap.py — Splits B1/B2 results by how much of each test question was "already seen in training".
 
-Vấn đề: kiểm tra rò rỉ (W07) cho thấy ở ViVQA, 1.274/2.789 ảnh test (46%) cũng có trong train,
-57 cặp (ảnh, câu hỏi) test có y hệt trong train, và 99,4% đáp án test thuộc 333 đáp án của train.
-Đây là đặc điểm của split chính thức (nhóm không tự chia), nhưng nó có thể thổi phồng điểm của
-model đã fine-tune. Script này đo mức thổi phồng đó, không sửa dữ liệu:
+Problem: the leakage check (W07) showed that in ViVQA, 1,274/2,789 test images (46%) also appear in train,
+57 test (image, question) pairs appear verbatim in train, and 99.4% of test answers are among the 333 training answers.
+This is a property of the official split (the team did not create it), but it can inflate the scores of a
+fine-tuned model. This script measures that inflation without modifying the data:
 
-  Tập con (theo câu test):
-    all                : toàn bộ test
-    image_seen         : ảnh của câu có xuất hiện trong train
-    image_unseen       : ảnh chưa từng có trong train
-    qa_seen            : cặp (câu hỏi, đáp án) đã có nguyên văn trong train
-    clean              : ảnh chưa thấy VÀ cặp (câu hỏi, đáp án) chưa thấy  <- ước lượng "sạch"
-  Mỗi tập con: n, EM/ANLS của A và B, kiểm định McNemar chính xác, CI95 bootstrap của ΔEM.
-  Kèm mốc "prior": đoán đáp án phổ biến nhất của train theo loại câu hỏi (không nhìn ảnh, không đọc câu hỏi)
-  -> cho biết bao nhiêu điểm có được chỉ nhờ phân bố đáp án.
+  Subsets (by test question):
+    all                : the whole test set
+    image_seen         : the question's image appears in train
+    image_unseen       : the image never appears in train
+    qa_seen            : the (question, answer) pair appears verbatim in train
+    clean              : image unseen AND (question, answer) pair unseen  <- "clean" estimate
+  For each subset: n, EM/ANLS of A and B, exact McNemar test, bootstrap CI95 of ΔEM.
+  Plus a "prior" reference: guessing the most frequent training answer per question type (no image, no question text)
+  -> shows how many points come from the answer distribution alone.
 
-Chạy (local, đọc dữ liệu trên Drive):
+Run (local, reading the data on Drive):
     python -m src.eval.stratify_by_overlap --data_dir "G:/My Drive/ViVQA-VLM/data/vivqa" \
         --run_a experiments/W07_B1_zeroshot_qwen25vl_vivqa_test_bf16_L4_seed42 \
         --run_b experiments/W07_B2_eval_qlora_r16_ep1_vivqa_test_bf16_L4_seed42 \
         --label_a B1 --label_b B2 --out experiments/W07_B2_summary_L4_seed42/stratified_B1_vs_B2_vivqa.json
-Kiểm thử: python -m src.eval.stratify_by_overlap --selftest
+Test: python -m src.eval.stratify_by_overlap --selftest
 """
 from __future__ import annotations
 
@@ -65,15 +65,15 @@ def _q(r: Dict[str, Any]) -> str:
 
 
 def align(test: List[Dict[str, Any]], preds: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Ghép dự đoán với bản ghi test theo question_id; nếu id không khớp thì theo thứ tự + kiểm câu hỏi."""
+    """Match predictions to test records by question_id; if the ids do not match, fall back to order + a question check."""
     by_id = {str(r.get("question_id")): r for r in test}
     if all(str(p["question_id"]) in by_id for p in preds):
         return [by_id[str(p["question_id"])] for p in preds]
     if len(test) != len(preds):
-        raise ValueError(f"Không ghép được: {len(test)} câu test vs {len(preds)} dự đoán")
+        raise ValueError(f"Cannot pair: {len(test)} test questions vs {len(preds)} predictions")
     for t, p in zip(test, preds):
         if _q(t) != _q(p):
-            raise ValueError(f"Thứ tự lệch: {t['question']!r} vs {p['question']!r}")
+            raise ValueError(f"Order mismatch: {t['question']!r} vs {p['question']!r}")
     return list(test)
 
 
@@ -88,7 +88,7 @@ def subset_masks(train: List[Dict[str, Any]], test_aligned: List[Dict[str, Any]]
 
 
 def prior_predictions(train: List[Dict[str, Any]], test_aligned: List[Dict[str, Any]]) -> List[str]:
-    """Đáp án phổ biến nhất của train theo question_type (không nhìn ảnh/câu hỏi)."""
+    """Most frequent train answer per question_type (looks at neither image nor question)."""
     by_type: Dict[str, Counter] = defaultdict(Counter)
     for r in train:
         if _answers(r):
@@ -160,13 +160,13 @@ def _selftest() -> None:
     s = r["subsets"]
     assert s["all"]["n"] == 3 and s["image_seen"]["n"] == 1 and s["qa_seen"]["n"] == 1
     assert s["clean"]["n"] == 2 and s["clean"]["EM_B2"] == 1.0 and s["clean"]["EM_B1"] == 0.0
-    assert abs(s["all"]["EM_prior"] - 1 / 3) < 1e-9       # prior đoán "đỏ" cho color -> đúng t0
+    assert abs(s["all"]["EM_prior"] - 1 / 3) < 1e-9       # prior guesses "đỏ" (red) for color -> t0 correct
     assert s["all"]["only_B2_correct"] == 3
     print("SELFTEST OK")
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Tách kết quả theo mức trùng với train (chỉ đọc).")
+    ap = argparse.ArgumentParser(description="Split the results by degree of overlap with train (read-only).")
     ap.add_argument("--data_dir")
     ap.add_argument("--train", default="train")
     ap.add_argument("--test", default="test")
@@ -188,7 +188,7 @@ def main() -> None:
     res.update({"data_dir": a.data_dir.replace("\\", "/"), "run_a": a.run_a.replace("\\", "/"),
                 "run_b": a.run_b.replace("\\", "/")})
     la, lb = a.label_a, a.label_b
-    print(f"{'tập con':<14}{'n':>6}{'%test':>7}{'EM_' + la:>9}{'EM_' + lb:>9}{'EM_prior':>10}{'ΔEM':>9}  CI95            McNemar p")
+    print(f"{'subset':<14}{'n':>6}{'%test':>7}{'EM_' + la:>9}{'EM_' + lb:>9}{'EM_prior':>10}{'ΔEM':>9}  CI95            McNemar p")
     for k, s in res["subsets"].items():
         if s["n"]:
             lo, hi = s["delta_EM_ci95"]

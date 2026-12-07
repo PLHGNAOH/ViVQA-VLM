@@ -1,17 +1,17 @@
 """
-bench_latency.py — đo latency end-to-end prototype (không UI).
+bench_latency.py — measures end-to-end prototype latency (no UI).
 
-Load pipeline 1 lần → warm-up 1 câu → mỗi example × 3 lần:
-  t_preprocess, t_ocr_det, t_ocr_rec (+n dòng), t_model (+n token), t_postprocess, t_total.
+Load the pipeline once → 1-question warm-up → each example × 3 times:
+  t_preprocess, t_ocr_det, t_ocr_rec (+n lines), t_model (+n tokens), t_postprocess, t_total.
 
-Chạy (venv vivqa-demo, từ gốc repo):
+Run (venv vivqa-demo, from the repo root):
   python -m src.prototype.bench_latency \\
     --adapter D:\\vivqa_models\\SH\\epoch_1 \\
     --examples_json D:\\vivqa_models\\measure_2026-11-13\\examples_local.json \\
     --ocr_device cpu --out_dir docs/04_eval/latency
 
-Ghi: latency_baseline_<YYYY-MM-DD>.csv + reference_outputs.json (nếu --write_reference).
-So khớp: --compare_reference reference_outputs.json
+Writes: latency_baseline_<YYYY-MM-DD>.csv + reference_outputs.json (with --write_reference).
+Comparison: --compare_reference reference_outputs.json
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ import time
 from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 
-# C1: đặt threads TRƯỚC mọi import paddle (giống run_local_windows.ps1)
+# C1: set threads BEFORE any paddle import (same as run_local_windows.ps1)
 def _ensure_ocr_threads(n: int = 12) -> Dict[str, str]:
     for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS"):
         if not os.environ.get(k):
@@ -140,11 +140,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                     default="c9791e961aaa58fdcd7d9baafede3bd7bd8c902acc9cc43917306f1e0fecc354")
     ap.add_argument("--out_dir", default=os.path.join(REPO_ROOT, "docs", "04_eval", "latency"))
     ap.add_argument("--trials", type=int, default=3)
-    ap.add_argument("--tag", default="baseline", help="tên file: latency_<tag>_<date>.csv")
+    ap.add_argument("--tag", default="baseline", help="file name: latency_<tag>_<date>.csv")
     ap.add_argument("--write_reference", action="store_true")
     ap.add_argument("--compare_reference", default=None)
     ap.add_argument("--scenario", choices=["plain", "a", "b", "c", "all_scenarios"], default="plain",
-                    help="plain=baseline; a/b/c=kịch bản sau tối ưu; all_scenarios=a+b+c")
+                    help="plain=baseline; a/b/c=post-optimisation scenarios; all_scenarios=a+b+c")
     args = ap.parse_args(argv)
 
     os.makedirs(args.out_dir, exist_ok=True)
@@ -152,7 +152,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         examples = json.load(f)
     examples = [ex for ex in examples if os.path.exists(ex["image"])]
     if not examples:
-        raise SystemExit("Không có example hợp lệ")
+        raise SystemExit("No valid examples")
 
     print("Thread env (before paddle):", json.dumps(_THREAD_ENV))
     print("Loading pipeline…")
@@ -160,7 +160,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         args.adapter, args.config, args.ocr_device, args.expect_adapter_sha,
     )
     print("Start info:", json.dumps({k: info[k] for k in info if k != "ocr_engine"}, ensure_ascii=False))
-    # xác nhận threads vẫn còn sau khi nạp OCR worker
+    # confirm the thread settings survive after loading the OCR worker
     print("Thread env (after load):",
           json.dumps({"OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS"),
                       "MKL_NUM_THREADS": os.environ.get("MKL_NUM_THREADS"),
@@ -197,7 +197,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 cached_lines = None
                 cached_timing = None
                 if scen in ("b", "c"):
-                    # prefetch OCR on prepared image (như A1), optionally wait 5s (b)
+                    # prefetch OCR on prepared image (as in A1), optionally wait 5s (b)
                     from src.prototype.app import prepare_image
                     used_pf, _ = prepare_image(ex["image"], tmp)
                     try:

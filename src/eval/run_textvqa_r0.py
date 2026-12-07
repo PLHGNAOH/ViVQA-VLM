@@ -1,29 +1,29 @@
 """
-run_textvqa_r0.py — R0: kiểm chứng pipeline bằng cách tái lập một con số CHÍNH THỨC của baseline.
+run_textvqa_r0.py — R0: validates the pipeline by reproducing an OFFICIAL number of the baseline.
 
-Vấn đề: chưa paper nào công bố Qwen2.5-VL-3B trên ViVQA/ViTextVQA, nên B1 không có số để đối chiếu.
-Cách kiểm chứng: chạy đúng model đó trên một benchmark mà technical report CÓ công bố, rồi so.
-    Qwen2.5-VL Technical Report (Bai et al., 2025, arXiv:2502.13923), Bảng 5:
+Problem: no paper has published Qwen2.5-VL-3B on ViVQA/ViTextVQA, so B1 has no number to compare with.
+Validation: run exactly that model on a benchmark for which the technical report DOES publish a number, then compare.
+    Qwen2.5-VL Technical Report (Bai et al., 2025, arXiv:2502.13923), Table 5:
     Qwen2.5-VL-3B — TextVQA (val) = 79.3
 
-Hai biến thể (cùng 5.000 câu TextVQA val, cùng prompt, greedy):
-    paper : bf16, KHÔNG lượng tử hoá, độ phân giải mặc định của processor  -> so với 79.3
-    b1cfg : đúng cấu hình B1 (4-bit NF4, bf16, max_pixels 401.408)          -> đo cái giá của cấu hình tiết kiệm
+Two variants (same 5,000 TextVQA val questions, same prompt, greedy):
+    paper : bf16, NO quantisation, the processor's default resolution  -> compared with 79.3
+    b1cfg : exactly the B1 configuration (4-bit NF4, bf16, max_pixels 401,408)  -> measures the cost of the economical configuration
 
-Luật chốt TRƯỚC khi chạy: biến thể 'paper' trên toàn bộ val (5.000 câu) đạt nếu |VQA-Acc − 79,3| ≤ 2,0 điểm.
-(SE của 5.000 câu ≈ 0,6 điểm; nới thêm cho khác biệt prompt/độ phân giải mà report không công bố.)
+Rule fixed BEFORE running: the 'paper' variant on the whole val set (5,000 questions) passes if |VQA-Acc − 79.3| ≤ 2.0 points.
+(SE for 5,000 questions ≈ 0.6 points; extra margin for prompt/resolution differences the report does not publish.)
 
-Prompt theo quy ước lmms-eval cho TextVQA (report không công bố prompt):
+Prompt follows the lmms-eval convention for TextVQA (the report does not publish its prompt):
     "<question>\\nAnswer the question using a single word or phrase."
-Không dùng system prompt tiếng Việt của B1 -> chat template mặc định của Qwen.
-Metric: VQA accuracy chính thức (EvalAI): chuẩn hoá đáp án + trung bình leave-one-out trên 10 đáp án.
+B1's Vietnamese system prompt is not used -> Qwen's default chat template.
+Metric: official VQA accuracy (EvalAI): answer normalisation + leave-one-out average over the 10 answers.
 
-Dữ liệu: HF lmms-lab/textvqa, split validation (5.000 câu, 10 đáp án/câu); ghi revision vào log.
+Data: HF lmms-lab/textvqa, validation split (5,000 questions, 10 answers per question); the revision is logged.
 
-Chạy (Colab, GPU):
+Run (Colab, GPU):
     !python -u -m src.eval.run_textvqa_r0 --variant paper --run_name W07_R0_textvqa_val_qwen25vl3b_paper_bf16_L4
     !python -u -m src.eval.run_textvqa_r0 --variant b1cfg --run_name W07_R0b_textvqa_val_qwen25vl3b_b1cfg_L4
-Kiểm thử offline:
+Offline test:
     python -m src.eval.run_textvqa_r0 --selftest
 """
 from __future__ import annotations
@@ -47,7 +47,7 @@ PROMPT_SUFFIX = "\nAnswer the question using a single word or phrase."
 MAX_NEW_TOKENS = 32
 REPORTED = {"value": 79.3, "benchmark": "TextVQA val", "model": "Qwen2.5-VL-3B",
             "source": "Qwen2.5-VL Technical Report (Bai et al., 2025, arXiv:2502.13923), Table 5"}
-TOLERANCE = 2.0          # điểm phần trăm, chốt trước khi chạy
+TOLERANCE = 2.0          # percentage points, fixed before running
 VARIANTS = {
     "paper": {"quant": None, "torch_dtype": "bfloat16", "min_pixels": None, "max_pixels": None},
     "b1cfg": {"quant": {"load_in_4bit": True, "bnb_4bit_quant_type": "nf4",
@@ -77,7 +77,7 @@ def _sha256(path: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# 1) VQA accuracy chính thức (bộ chuẩn hoá EvalAI, giống VQA/TextVQA eval + lmms-eval)
+# 1) Official VQA accuracy (EvalAI normaliser, same as VQA/TextVQA eval + lmms-eval)
 # --------------------------------------------------------------------------- #
 _CONTRACTIONS = {
     "aint": "ain't", "arent": "aren't", "cant": "can't", "couldve": "could've", "couldnt": "couldn't",
@@ -138,13 +138,13 @@ def _process_digit_article(text: str) -> str:
 
 
 def normalize_en(answer: str) -> str:
-    """Chuẩn hoá đáp án kiểu EvalAI (dùng cho cả dự đoán lẫn đáp án chuẩn)."""
+    """EvalAI-style answer normalisation (used for both predictions and gold answers)."""
     a = (answer or "").replace("\n", " ").replace("\t", " ").strip().lower()
     return _process_digit_article(_process_punctuation(a)).strip()
 
 
 def vqa_accuracy_official(pred: str, answers: List[str]) -> float:
-    """Trung bình leave-one-out trên 10 đáp án: min(1, số người khác trả lời trùng / 3)."""
+    """Leave-one-out mean over 10 answers: min(1, number of other annotators giving the same answer / 3)."""
     p = normalize_en(pred)
     gts = [normalize_en(a) for a in answers]
     accs = []
@@ -155,10 +155,10 @@ def vqa_accuracy_official(pred: str, answers: List[str]) -> float:
 
 
 # --------------------------------------------------------------------------- #
-# 2) Dữ liệu: tải split validation từ HF, ghi ảnh ra /content, ghi bản chuẩn hoá lên Drive
+# 2) Data: download the validation split from HF, write images to /content, write the normalised copy to Drive
 # --------------------------------------------------------------------------- #
 def prepare_textvqa(drive_root: str, local_dir: str = "/content/textvqa_val") -> Dict[str, Any]:
-    """Trả {'records': [...], 'data_file': path, 'revision': sha, 'image_dir': local_dir}."""
+    """Returns {'records': [...], 'data_file': path, 'revision': sha, 'image_dir': local_dir}."""
     import pandas as pd
     from huggingface_hub import HfApi, hf_hub_download
 
@@ -169,14 +169,14 @@ def prepare_textvqa(drive_root: str, local_dir: str = "/content/textvqa_val") ->
     revision = api.dataset_info(HF_REPO).sha
     if os.path.exists(data_file) and os.path.exists(marker):
         recs = json.load(open(data_file, encoding="utf-8"))
-        _log(f"  [có sẵn] {len(recs)} câu TextVQA val, ảnh ở {local_dir}")
+        _log(f"  [exists] {len(recs)} TextVQA val questions, images in {local_dir}")
         rep = json.load(open(os.path.join(out_dir, "prep_report.json"), encoding="utf-8"))
         return {"records": recs, "data_file": data_file, "revision": rep["revision"], "image_dir": local_dir}
 
     files = sorted(f for f in api.list_repo_files(HF_REPO, repo_type="dataset", revision=revision)
                    if f.endswith(".parquet") and SPLIT in f)
     if not files:
-        raise FileNotFoundError(f"Không thấy file parquet split '{SPLIT}' trong {HF_REPO}")
+        raise FileNotFoundError(f"No parquet file for split '{SPLIT}' found in {HF_REPO}")
     t0 = time.time()
     os.makedirs(local_dir, exist_ok=True)
     recs, n_img = [], 0
@@ -189,7 +189,7 @@ def prepare_textvqa(drive_root: str, local_dir: str = "/content/textvqa_val") ->
             if not os.path.exists(img_path):
                 img = row.image
                 data = img["bytes"] if isinstance(img, dict) else img
-                # Ghi NGUYÊN byte gốc (không nén lại) để ảnh giống hệt bản phát hành; PIL nhận dạng theo nội dung
+                # Write the ORIGINAL bytes (no re-compression) so the image is identical to the release; PIL detects the format from content
                 with open(img_path + ".part", "wb") as fp:
                     fp.write(data)
                 os.replace(img_path + ".part", img_path)
@@ -205,12 +205,12 @@ def prepare_textvqa(drive_root: str, local_dir: str = "/content/textvqa_val") ->
                  "data_sha256": _sha256(data_file), "prepared_utc": datetime.now(timezone.utc).isoformat()})
     with open(marker, "w") as fp:
         fp.write(revision)
-    _log(f"  tải {HF_REPO}@{revision[:10]}: {len(recs)} câu, ghi {n_img} ảnh trong {time.time() - t0:.0f}s")
+    _log(f"  downloaded {HF_REPO}@{revision[:10]}: {len(recs)} questions, wrote {n_img} images in {time.time() - t0:.0f}s")
     return {"records": recs, "data_file": data_file, "revision": revision, "image_dir": local_dir}
 
 
 # --------------------------------------------------------------------------- #
-# 3) Model + sinh câu trả lời
+# 3) Model + answer generation
 # --------------------------------------------------------------------------- #
 def load_model(variant: str):
     import torch
@@ -246,7 +246,7 @@ def generate(model, processor, image_path: str, question: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# 4) Chạy theo lô (resume được) + chấm
+# 4) Batched run (resumable) + scoring
 # --------------------------------------------------------------------------- #
 def run_signature(variant: str, data_sha256: str, revision: str, limit: Optional[int]) -> Dict[str, Any]:
     payload = {"model_id": MODEL_ID, "variant": VARIANTS[variant], "prompt_suffix": PROMPT_SUFFIX,
@@ -260,7 +260,7 @@ def check_or_write_signature(out_dir: str, sig: Dict[str, Any]) -> None:
     path = os.path.join(out_dir, "run_signature.json")
     if os.path.exists(path):
         if json.load(open(path, encoding="utf-8")).get("sha256") != sig["sha256"]:
-            raise ValueError(f"{path} khác cấu hình/dữ liệu hiện tại -> dùng run_name mới")
+            raise ValueError(f"{path} differs from the current configuration/data -> use a new run_name")
         return
     _write_json(path, sig)
 
@@ -281,20 +281,20 @@ def run(variant: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT, out_r
         model=None, processor=None, generate_fn: Callable = generate) -> Dict[str, Any]:
     import torch
     if variant not in VARIANTS:
-        raise ValueError(f"--variant phải là một trong {list(VARIANTS)}")
+        raise ValueError(f"--variant must be one of {list(VARIANTS)}")
     out_dir = os.path.join(out_root or os.path.join(drive_root, "experiments"), run_name)
     data = data or prepare_textvqa(drive_root)
     recs_all = data["records"]
     recs = recs_all[:limit] if limit else recs_all
     missing = [r["image"] for r in recs if not os.path.exists(os.path.join(data["image_dir"], r["image"]))]
     if missing:
-        raise FileNotFoundError(f"{len(missing)} ảnh thiếu, vd {missing[0]}")
+        raise FileNotFoundError(f"{len(missing)} images missing, e.g. {missing[0]}")
     data_sha = _sha256(data["data_file"])
     check_or_write_signature(out_dir, run_signature(variant, data_sha, data["revision"], limit))
-    _log(f"== {run_name} | variant={variant} | {len(recs)} câu | {VARIANTS[variant]}")
+    _log(f"== {run_name} | variant={variant} | {len(recs)} questions | {VARIANTS[variant]}")
 
     if model is None:
-        _log("   nạp model...")
+        _log("   loading model...")
         model, processor = load_model(variant)
         if torch.cuda.is_available():
             torch.cuda.reset_peak_memory_stats()
@@ -308,9 +308,9 @@ def run(variant: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT, out_r
         if os.path.exists(path):
             done = json.load(open(path, encoding="utf-8"))
             if [d["question_id"] for d in done["preds"]] == [r["question_id"] for r in part]:
-                _log(f"   [lô {k + 1}/{n_chunks}] đã có -> bỏ qua")
+                _log(f"   [batch {k + 1}/{n_chunks}] already present -> skipped")
                 continue
-            raise ValueError(f"{path} không khớp danh sách câu -> dùng run_name mới")
+            raise ValueError(f"{path} does not match the question list -> use a new run_name")
         t0 = time.time()
         preds = [{"question_id": r["question_id"], "question": r["question"], "answers": r["answers"],
                   "prediction": generate_fn(model, processor, os.path.join(data["image_dir"], r["image"]),
@@ -318,7 +318,7 @@ def run(variant: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT, out_r
         dt = time.time() - t0
         t_infer += dt
         _write_json(path, {"preds": preds, "sec": round(dt, 1)}, indent=None)
-        _log(f"   [lô {k + 1}/{n_chunks}] xong {len(part)} câu trong {dt:.0f}s ({dt / max(len(part), 1):.2f} s/câu)")
+        _log(f"   [batch {k + 1}/{n_chunks}] done {len(part)} questions in {dt:.0f}s ({dt / max(len(part), 1):.2f} s/question)")
 
     preds, secs = [], 0.0
     for k in range(n_chunks):
@@ -349,16 +349,16 @@ def run(variant: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT, out_r
     result = {"metrics": {"vqa_accuracy": acc / 100}, "verdict": v, "meta": meta}
     _write_json(os.path.join(out_dir, "metrics.json"), result)
     _write_json(os.path.join(out_dir, "predictions.json"), preds)
-    _log(f"== KẾT QUẢ: VQA-Acc = {acc:.2f} | {v}")
+    _log(f"== RESULT: VQA-Acc = {acc:.2f} | {v}")
     return result
 
 
 # --------------------------------------------------------------------------- #
-# 5) Kiểm thử offline
+# 5) Offline tests
 # --------------------------------------------------------------------------- #
 def _selftest() -> None:
     import tempfile
-    # metric: các trường hợp kinh điển của VQA eval
+    # metric: classic VQA eval cases
     assert vqa_accuracy_official("two", ["2"] * 10) == 1.0
     assert vqa_accuracy_official("The cat.", ["cat"] * 10) == 1.0
     assert abs(vqa_accuracy_official("cat", ["cat"] * 3 + ["dog"] * 7) - 0.9) < 1e-9
@@ -367,13 +367,13 @@ def _selftest() -> None:
     assert normalize_en("Don't!") == normalize_en("dont")
     assert normalize_en("1,000") == "1000" and normalize_en("Coca-Cola") == "coca cola"
     _log("metric OK")
-    # luật
+    # rules
     assert verdict(79.0, "paper", 5000, 5000).startswith("TÁI LẬP")
     assert verdict(76.0, "paper", 5000, 5000).startswith("LỆCH")
     assert verdict(79.0, "paper", 100, 5000).startswith("không áp luật")
     assert verdict(70.0, "b1cfg", 5000, 5000).startswith("không áp luật")
     _log("verdict OK")
-    # chạy theo lô + resume + chữ ký, với model giả
+    # batched run + resume + signature, with a fake model
     with tempfile.TemporaryDirectory() as td:
         img = os.path.join(td, "img")
         os.makedirs(img)
@@ -390,10 +390,10 @@ def _selftest() -> None:
         assert abs(r1["metrics"]["vqa_accuracy"] - 4 / 7) < 1e-9, r1["metrics"]
         n_calls = len(calls)
         run("paper", "r", out_root=td, chunk=3, data=data, model=object(), processor=None, generate_fn=fake)
-        assert len(calls) == n_calls, "lô đã xong phải được bỏ qua"
+        assert len(calls) == n_calls, "finished batches must be skipped"
         try:
             run("b1cfg", "r", out_root=td, chunk=3, data=data, model=object(), processor=None, generate_fn=fake)
-            raise AssertionError("không chặn đổi biến thể cùng run_name")
+            raise AssertionError("changing the variant under the same run_name not blocked")
         except ValueError:
             pass
     _log("run/resume/signature OK")
@@ -401,12 +401,12 @@ def _selftest() -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="R0: tái lập TextVQA val của Qwen2.5-VL-3B (kiểm chứng pipeline).")
+    ap = argparse.ArgumentParser(description="R0: reproduce TextVQA val for Qwen2.5-VL-3B (pipeline verification).")
     ap.add_argument("--variant", choices=list(VARIANTS))
     ap.add_argument("--run_name")
     ap.add_argument("--drive_root", default=DEFAULT_DRIVE_ROOT)
     ap.add_argument("--out_root", default=None)
-    ap.add_argument("--limit", type=int, default=None, help="Chỉ N câu đầu (thử nhanh; luật chỉ áp cho toàn bộ val)")
+    ap.add_argument("--limit", type=int, default=None, help="Only the first N questions (quick test; the rule applies only to the whole val set)")
     ap.add_argument("--chunk", type=int, default=500)
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
@@ -414,7 +414,7 @@ def main() -> None:
         _selftest()
         return
     if not a.variant or not a.run_name:
-        ap.error("cần --variant và --run_name (trừ khi --selftest)")
+        ap.error("--variant and --run_name are required (unless --selftest)")
     run(a.variant, a.run_name, drive_root=a.drive_root, out_root=a.out_root, limit=a.limit, chunk=a.chunk)
 
 

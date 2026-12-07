@@ -1,17 +1,17 @@
 """
-prototype_check.py — W13 bước 4–6: backend prototype có cho ĐÚNG câu trả lời như eval không (R-PAR), độ tin cậy
-hiển thị có ý nghĩa không (R-CONF), và bộ nhận diện câu có/không có làm hỏng câu thường không (R-YB-det).
-Luật ghi trước: docs/W13/README.md.
+prototype_check.py — W13 steps 4–6: does the prototype backend give EXACTLY the same answers as eval (R-PAR), is the displayed
+confidence meaningful (R-CONF), and does the yes/no question detector hurt ordinary questions (R-YB-det)?
+Pre-registered rules: docs/W13/README.md.
 
-Năm việc:
-  --score    (GPU) chạy src.prototype.core trên ViVQA test / ViTextVQA test2000 với adapter SH: greedy y hệt eval
-             + log-prob từng token; câu bị detector bắt thì chấm thêm margin có/không. Trước khi chạy: chữ ký cấu
-             hình phải TRÙNG run eval W11 của SH (cùng model, 4-bit, prompt, OCR, adapter, dữ liệu).
-  --parity   Smoke test: % câu trả lời trùng hệt run W11 (dừng nếu < 99%).
-  --build_t3 Sinh POPE-vi mẫu câu 3 = mẫu 2 + đuôi chỉ dẫn (đúng câu prototype gửi cho câu hỏi kiểu
+Five tasks:
+  --score    (GPU) run src.prototype.core on ViVQA test / ViTextVQA test2000 with the SH adapter: greedy exactly as in eval
+             + per-token log-probs; questions caught by the detector also get a yes/no margin score. Before running: the configuration
+             signature must MATCH SH's W11 eval run (same model, 4-bit, prompt, OCR, adapter, data).
+  --parity   Smoke test: % of answers identical to the W11 run (stop if < 99%).
+  --build_t3 Generate POPE-vi question template 3 = template 2 + the instruction tail (exactly what the prototype sends for questions like
              "Có X trong ảnh không?").
-  --analyze  R-PAR, R-CONF, R-YB-det + mô tả (độ tin cậy câu có/không, τ* trên mẫu câu 3) -> prototype_check_summary.json/.md
-  --selftest Kiểm thử offline (phần model: Qwen2.5-VL tí hon kiến trúc thật nếu có torch + transformers).
+  --analyze  R-PAR, R-CONF, R-YB-det + descriptive results (confidence of yes/no answers, τ* on template 3) -> prototype_check_summary.json/.md
+  --selftest Offline tests (model part: a tiny Qwen2.5-VL with the real architecture if torch + transformers are installed).
 """
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ REF_RUN = {"vivqa": "W11_SH_eval_qlora_ocr_vietocr_v1_r16_shared_ep1_vivqa_test_
 PT_RUN = {"vivqa": "W13_PT_sh_vivqa_test_bf16_L4_seed42",
           "vitextvqa_official": "W13_PT_sh_vitextvqa_test2000_bf16_L4_seed42"}
 SMOKE_RUN = "W13_PT_smoke100_sh_vivqa_test_bf16_L4_seed42"
-REF_CHUNK = 500                         # chunk của run W11 (nằm trong chữ ký) -> dùng đúng để so chữ ký
+REF_CHUNK = 500                         # chunk size of the W11 run (part of the signature) -> used as-is to compare signatures
 T2_FILE = "experiments/W13_yesno_questions/pope_vi_questions_t2_v1.json"
 T3_NAME = "pope_vi_questions_t3_v1.json"
 T3_RUN = "W13_YN3_sh_qlora_ocr_vietocr_v1_r16_shared_popevi_t3_bf16_L4_seed42"
@@ -52,12 +52,12 @@ YN3_SH = {"calib": "W13_YN3_sh_qlora_ocr_vietocr_v1_r16_shared_calib_bf16_L4_see
 B1_GREEDY_POPE = "W12_POPE_b1_ocr_vietocr_v1_qwen25vl_popevi_v1_bf16_L4_seed42"
 POPE_FILE = "experiments/W12_pope_vi_questions/pope_vi_questions_v1.json"
 
-# Luật ghi trước (docs/W13/README.md)
-PARITY_MIN = 0.99          # R-PAR: câu trả lời trùng hệt W11 >= 99% ở từng tập
-SPLIT_SEED = 42            # R-CONF: chia test theo ẢNH thành nửa A (chọn ngưỡng) / nửa B (đánh giá)
-N_BINS = 15                # ECE: 15 bin đều
-ECE_SHOW_NUMBER = 0.05     # giao diện chỉ hiện con số khi ECE (B gộp) <= 0.05; còn lại chỉ hiện mức
-EM_DROP_MAX = 1.5          # R-YB-det: EM toàn tập giảm <= 1,5 điểm khi câu bị detector bắt đi đường có/không
+# Pre-registered rules (docs/W13/README.md)
+PARITY_MIN = 0.99          # R-PAR: answers identical to W11 for >= 99% on each set
+SPLIT_SEED = 42            # R-CONF: split the test set by IMAGE into half A (threshold selection) / half B (evaluation)
+N_BINS = 15                # ECE: 15 equal-width bins
+ECE_SHOW_NUMBER = 0.05     # the interface shows the number only when ECE (pooled B) <= 0.05; otherwise only the level
+EM_DROP_MAX = 1.5          # R-YB-det: full-set EM drops by <= 1.5 points when questions caught by the detector take the yes/no path
 
 
 def _log(msg: str) -> None:
@@ -87,7 +87,7 @@ def _write_json(path: str, obj: Any, indent: Optional[int] = 2) -> None:
 
 
 # =============================================================================
-# 1) Mẫu câu 3
+# 1) Question template 3
 # =============================================================================
 def build_t3(t2_file: str) -> Dict[str, Any]:
     src = _load_json(t2_file)
@@ -98,11 +98,11 @@ def build_t3(t2_file: str) -> Dict[str, Any]:
 
 
 # =============================================================================
-# 2) Chạy backend (GPU)
+# 2) Run the backend (GPU)
 # =============================================================================
 def score_samples(samples: List[Dict[str, Any]], prompting: Dict[str, Any], out_dir: str, chunk: int,
                   gen_fn: Callable, yn_fn: Callable, gpu_name: str = "unknown") -> int:
-    """gen_fn(sample, prompt) -> (pred, token_ids, logprobs); yn_fn(sample, prompt) -> margin. Theo lô, resume."""
+    """gen_fn(sample, prompt) -> (pred, token_ids, logprobs); yn_fn(sample, prompt) -> margin. Batched, resumable."""
     from src.prompting.builder import prompt_for_sample
     cdir = os.path.join(out_dir, "chunks")
     os.makedirs(cdir, exist_ok=True)
@@ -112,8 +112,8 @@ def score_samples(samples: List[Dict[str, Any]], prompting: Dict[str, Any], out_
         path = os.path.join(cdir, f"chunk_{k:02d}.json")
         if os.path.exists(path):
             if [r["question_id"] for r in _load_json(path)["records"]] != [s["question_id"] for s in part]:
-                raise ValueError(f"{path} không khớp dữ liệu hiện tại -> dùng run_name mới")
-            _log(f"[lô {k + 1}/{n}] đã có -> bỏ qua")
+                raise ValueError(f"{path} does not match the current data -> use a new run_name")
+            _log(f"[batch {k + 1}/{n}] already present -> skipped")
             continue
         t0, recs = time.time(), []
         for j, s in enumerate(part):
@@ -126,10 +126,10 @@ def score_samples(samples: List[Dict[str, Any]], prompting: Dict[str, Any], out_
                                                               prompting))
             recs.append(rec)
             if (j + 1) % 100 == 0:
-                _log(f"   {j + 1}/{len(part)} | {(time.time() - t0) / (j + 1):.3f} s/câu")
+                _log(f"   {j + 1}/{len(part)} | {(time.time() - t0) / (j + 1):.3f} s/question")
         dt = time.time() - t0
         _write_json(path, {"records": recs, "time_sec": round(dt, 2), "gpu": gpu_name}, indent=None)
-        _log(f"[lô {k + 1}/{n}] xong {len(part)} câu | {dt:.0f}s")
+        _log(f"[batch {k + 1}/{n}] done {len(part)} questions | {dt:.0f}s")
     return n
 
 
@@ -156,18 +156,18 @@ def score_run(dataset: str, run_name: str, drive_root: str, exp_root: Optional[s
     samples = load_vivqa(data_file, image_dir=prepare_images(dataset, drive_root))
     missing = [s["image_path"] for s in samples if not os.path.exists(s["image_path"])]
     if missing:
-        raise FileNotFoundError(f"{len(missing)} ảnh thiếu, vd {missing[0]}")
+        raise FileNotFoundError(f"{len(missing)} images missing, e.g. {missing[0]}")
     ocr_stats = setup_ocr_prompting(cfg, samples, default_cache_path(drive_root, dataset, ocr_backend),
                                     template=ocr_template, max_chars=ocr_max_chars, min_conf=ocr_min_conf)
     adapter = ref_meta["adapter"]["path"]
     ad = {"path": adapter, **adapter_fingerprint(adapter)}
     if ad["weights_sha256"] != ref_meta["adapter"]["weights_sha256"]:
-        raise ValueError("adapter trên Drive KHÁC adapter của run W11")
-    # Điều kiện tiên quyết: cấu hình (model, 4-bit, prompt, OCR, dữ liệu, adapter) TRÙNG HỆT run eval W11
+        raise ValueError("the adapter on Drive DIFFERS from the adapter of the W11 run")
+    # Precondition: the configuration (model, 4-bit, prompt, OCR, data, adapter) is IDENTICAL to the W11 eval run
     sig_now = run_signature(cfg, _sha256(data_file), None, REF_CHUNK, adapter=ad)["sha256"]
     if sig_now != ref_sig:
-        raise ValueError(f"chữ ký cấu hình {sig_now[:12]} ≠ run W11 {ref_sig[:12]} -> backend không cùng cấu hình eval")
-    _log(f"== {run_name} | {dataset} | chữ ký cấu hình = W11 ({ref_sig[:12]}) ✅ | OCR {ocr_stats['pct_samples_with_text']}% câu có chữ")
+        raise ValueError(f"configuration signature {sig_now[:12]} ≠ W11 run {ref_sig[:12]} -> backend does not share the eval configuration")
+    _log(f"== {run_name} | {dataset} | configuration signature = W11 ({ref_sig[:12]}) ✅ | OCR {ocr_stats['pct_samples_with_text']}% questions with text")
     samples = samples[:limit] if limit else samples
     model, processor = load_model(cfg)
     model = PeftModel.from_pretrained(model, adapter).eval()
@@ -202,7 +202,7 @@ def score_run(dataset: str, run_name: str, drive_root: str, exp_root: Optional[s
         tsec += d["time_sec"]
         gpus.add(d["gpu"])
     if [r["question_id"] for r in recs] != [s["question_id"] for s in samples]:
-        raise ValueError("bản gộp không khớp danh sách câu")
+        raise ValueError("the merged result does not match the question list")
     for r in recs:
         c = open_confidence(r["token_ids"], r["logprobs"], special)
         r["conf"], r["n_tokens"] = c["conf"], c["n_tokens"]
@@ -221,17 +221,17 @@ def score_run(dataset: str, run_name: str, drive_root: str, exp_root: Optional[s
             "versions": {"torch": torch.__version__, "transformers": transformers.__version__}}
     _write_json(os.path.join(out_dir, "records.json"), recs, indent=None)
     _write_json(os.path.join(out_dir, "meta.json"), meta)
-    _log(f"== xong {len(recs)} câu | EM {100 * meta['em']:.2f} | {meta['sec_per_sample']} s/câu | {tsec / 60:.1f} phút")
+    _log(f"== done {len(recs)} questions | EM {100 * meta['em']:.2f} | {meta['sec_per_sample']} s/question | {tsec / 60:.1f} min")
     return {"meta": meta, "records": recs}
 
 
 # =============================================================================
-# 3) Phân tích
+# 3) Analysis
 # =============================================================================
 def parity(recs: List[Dict[str, Any]], ref_preds: Dict[str, str]) -> Dict[str, Any]:
     ids = [r["question_id"] for r in recs if r["question_id"] in ref_preds]
     if len(ids) != len(recs):
-        raise ValueError(f"{len(recs) - len(ids)} câu không có trong run W11")
+        raise ValueError(f"{len(recs) - len(ids)} questions are not in the W11 run")
     bad = [{"question_id": r["question_id"], "backend": r["prediction"], "w11": ref_preds[r["question_id"]]}
            for r in recs if r["prediction"].strip() != str(ref_preds[r["question_id"]]).strip()]
     return {"n": len(recs), "identical": 1 - len(bad) / max(len(recs), 1), "n_mismatch": len(bad), "mismatches": bad[:20]}
@@ -247,7 +247,7 @@ def split_by_image(recs: List[Dict[str, Any]], seed: int = SPLIT_SEED) -> Tuple[
 def tertile_cuts(values: Sequence[float]) -> Tuple[float, float]:
     v = sorted(values)
     if not v:
-        raise ValueError("không có giá trị để chia ngưỡng")
+        raise ValueError("no values to place a threshold between")
     return v[len(v) // 3], v[(2 * len(v)) // 3]
 
 
@@ -334,7 +334,7 @@ def analyze(exp_root: str, repo_root: str = REPO_ROOT) -> Dict[str, Any]:
     s["confidence"] = {"cuts_open": cuts, "n_A": len(A), "n_B": len(B), "B_pooled": tb_pooled, "B_by_dataset": tb_ds,
                        "ece_B_pooled": e_pooled["ece"], "ece_B_by_dataset": e_ds, "reliability_B_pooled": e_pooled["bins"],
                        "ui_shows_number": e_pooled["ece"] <= ECE_SHOW_NUMBER}
-    # (3) R-YB-det: câu bị detector bắt đi đường có/không -> EM toàn tập giảm bao nhiêu
+    # (3) R-YB-det: questions caught by the detector take the yes/no path -> how much does full-set EM drop
     s["detector"] = {}
     v_det = "ĐẠT"
     for ds in DATASETS:
@@ -356,7 +356,7 @@ def analyze(exp_root: str, repo_root: str = REPO_ROOT) -> Dict[str, Any]:
         if em_g - em_h > EM_DROP_MAX:
             v_det = "KHÔNG ĐẠT"
     s["verdicts"] = {"R-PAR": v_par, "R-CONF": v_conf, "R-YB-det": v_det}
-    # (4) Chỉ mô tả: độ tin cậy câu có/không (YN3 SH calib -> ngưỡng; POPE-vi -> đúng/sai theo mức)
+    # (4) Descriptive only: confidence of yes/no questions (YN3 SH calib -> threshold; POPE-vi -> correct/wrong by level)
     pope = _load_json(os.path.join(repo_root, POPE_FILE))["data"]
     lab = {q["question_id"]: q["label"] for q in pope}
     try:
@@ -372,7 +372,7 @@ def analyze(exp_root: str, repo_root: str = REPO_ROOT) -> Dict[str, Any]:
                                  "calib_acc": cal_acc, "ece_popevi": ece([r["conf"] for r in rows], [r["em"] for r in rows])["ece"]}
     except FileNotFoundError as e:
         s["yesno_confidence"] = {"skipped": str(e)}
-    # (5) Chỉ mô tả: τ* với mẫu câu 3 (câu prototype gửi cho kiểu hỏi "Có X trong ảnh không?")
+    # (5) Descriptive only: τ* with question template 3 (the prototype template for "Có X trong ảnh không?")
     t3_dir = os.path.join(exp_root, T3_RUN)
     if os.path.exists(os.path.join(t3_dir, "logits.json")):
         m3 = {r["question_id"]: r["margin"] for r in _load_json(os.path.join(t3_dir, "logits.json"))}
@@ -452,16 +452,16 @@ def report(s: Dict[str, Any]) -> str:
 
 
 # =============================================================================
-# 4) Kiểm thử offline
+# 4) Offline tests
 # =============================================================================
 def _selftest_tiny() -> bool:
-    """Qwen2.5-VL tí hon kiến trúc thật: generate_from_inputs cho đúng token như model.generate thường
-    (cách gọi của generate_answer) và log-prob = log_softmax(scores)."""
+    """Tiny Qwen2.5-VL with the real architecture: generate_from_inputs yields the same tokens as plain model.generate
+    (the generate_answer call pattern) and log-prob = log_softmax(scores)."""
     try:
         import torch
         from transformers import Qwen2_5_VLConfig, Qwen2_5_VLForConditionalGeneration
     except Exception as e:
-        print(f"⚠ bỏ qua kiểm Qwen2.5-VL tí hon ({type(e).__name__})")
+        print(f"⚠ skipping the tiny Qwen2.5-VL check ({type(e).__name__})")
         return False
     from src.prototype.core import generate_from_inputs
     torch.manual_seed(0)
@@ -475,7 +475,7 @@ def _selftest_tiny() -> bool:
                            fullatt_block_indexes=[1]),
         image_token_id=img, video_token_id=151656, vision_start_token_id=151652)
     m = Qwen2_5_VLForConditionalGeneration(cfg).eval()
-    m.generation_config.repetition_penalty = 1.05             # như generation_config của Qwen2.5-VL-3B-Instruct
+    m.generation_config.repetition_penalty = 1.05             # as in the generation_config of Qwen2.5-VL-3B-Instruct
     for k in range(4):
         g = torch.Generator().manual_seed(200 + k)
         txt = torch.randint(200, 150000, (1, 7), generator=g)
@@ -487,13 +487,13 @@ def _selftest_tiny() -> bool:
             plain = m.generate(**inp, max_new_tokens=6, do_sample=False)[0][ids.shape[1]:].tolist()
         assert new_ids == plain, (new_ids, plain)
         assert len(lps) == len(new_ids) and all(lp <= 0 for lp in lps)
-    print("tiny Qwen2.5-VL OK (generate + output_scores cho đúng token như generate thường của eval)")
+    print("tiny Qwen2.5-VL OK (generate + output_scores give the same tokens as eval's plain generate)")
     return True
 
 
 def _selftest() -> None:
     import tempfile
-    # (a) detector + chuẩn hoá
+    # (a) detector + normalisation
     yes = ["Trong ảnh có con chó không?", "Đây có phải là quán cà phê không?", "Cửa hàng đã mở cửa chưa?",
            "Người này đang cười phải không?", "Có xe máy trong ảnh hay không?",
            'Trong ảnh có chai không? Trả lời "có" hoặc "không".']
@@ -509,8 +509,8 @@ def _selftest() -> None:
         if os.path.exists(p):
             qs = _load_json(p)["data"]
             assert all(is_yes_no_question(q["question"]) for q in qs), f
-    print("detector OK (bắt 100% câu POPE t1/t2, bỏ qua câu hỏi có từ để hỏi / danh từ 'hàng không')")
-    # (b) độ tin cậy
+    print("detector OK (catches 100% of POPE t1/t2 questions, skips questions with a question word / the noun 'hàng không')")
+    # (b) confidence
     c = open_confidence([5, 6, 151645], [-0.1, -0.3, -0.01], [151645])
     assert abs(c["conf"] - math.exp(-0.2)) < 1e-12 and c["n_tokens"] == 2
     assert open_confidence([151645], [-0.2], [151645])["conf"] == 0.0
@@ -518,9 +518,9 @@ def _selftest() -> None:
     assert tertile_cuts(list(range(9))) == (3, 6) and bucket_of(6, (3, 6)) == "Cao" and bucket_of(2.9, (3, 6)) == "Thấp"
     e = ece([0.95] * 10 + [0.05] * 10, [1] * 10 + [0] * 10)
     assert e["ece"] < 0.051 and len(e["bins"]) == 2
-    print("độ tin cậy OK (bỏ token đặc biệt, tertile, ECE)")
+    print("confidence OK (special tokens dropped, tertiles, ECE)")
     _selftest_tiny()
-    # (c) score_samples + analyze trên thế giới giả
+    # (c) score_samples + analyze on a synthetic world
     with tempfile.TemporaryDirectory() as td:
         rng = random.Random(1)
         exp = os.path.join(td, "exp")
@@ -535,7 +535,7 @@ def _selftest() -> None:
 
             def gen_fn(s, prompt, _ds=ds):
                 calls.append(prompt)
-                lp = -rng.uniform(0.0, 2.0)                       # tin cậy liên tục; câu tin cậy cao đúng nhiều hơn
+                lp = -rng.uniform(0.0, 2.0)                       # continuous confidence; high-confidence answers are correct more often
                 good = rng.random() < math.exp(lp)
                 return ("mèo" if good else "chó"), [11, 12, 151645], [lp, lp, -0.01]
 
@@ -566,26 +566,26 @@ def _selftest() -> None:
         assert "skipped" in s["yesno_confidence"] and "skipped" in s["t3"]
         rep = report(s)
         assert "R-PAR: ĐẠT" in rep and "R-CONF: ĐẠT" in rep
-        # parity < 99% -> KHÔNG ĐẠT; run smoke (limit) -> không hợp lệ
+        # parity < 99% -> FAIL; smoke run (limit) -> invalid
         ref = os.path.join(exp, REF_RUN["vivqa"], "predictions.json")
         _write_json(ref, [{**p, "prediction": "x"} if i % 10 == 0 else p for i, p in enumerate(_load_json(ref))])
         assert analyze(exp)["verdicts"]["R-PAR"] == "KHÔNG ĐẠT"
         mp = os.path.join(exp, PT_RUN["vivqa"], "meta.json")
         _write_json(mp, {**_load_json(mp), "limit": 100})
         assert analyze(exp)["errors"] and "KHÔNG HỢP LỆ" in report(analyze(exp))
-        # resume: xoá 1 lô -> chỉ chạy lại lô đó
+        # resume: delete 1 batch -> only that batch is re-run
         out = os.path.join(exp, PT_RUN["vivqa"])
         os.remove(os.path.join(out, "chunks", "chunk_01.json"))
         k0 = len(calls)
         score_samples(mk_samples("vivqa", 400), {"mode": "zero_shot"}, out, 150,
                       lambda s, p: (calls.append(p) or ("mèo", [11], [-0.1])), lambda s, p: 6.0)
         assert len(calls) - k0 == 150
-    print("score_samples + analyze OK (resume, parity, R-CONF, detector, chặn run smoke)")
+    print("score_samples + analyze OK (resume, parity, R-CONF, detector, smoke runs blocked)")
     print("prototype_check selftest OK")
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="W13: kiểm backend prototype (R-PAR, R-CONF, R-YB-det)")
+    ap = argparse.ArgumentParser(description="W13: check the prototype backend (R-PAR, R-CONF, R-YB-det)")
     for f in ("score", "parity", "build_t3", "analyze", "selftest"):
         ap.add_argument(f"--{f}", action="store_true")
     ap.add_argument("--dataset", choices=DATASETS)
@@ -608,14 +608,14 @@ def main() -> int:
     if a.build_t3:
         p = a.out or os.path.join(REPO_ROOT, "experiments/W13_yesno_questions", T3_NAME)
         if os.path.exists(p):
-            _log(f"⏭ {p} đã có -> KHÔNG sinh lại | sha256 {_sha256(p)}")
+            _log(f"⏭ {p} already exists -> NOT regenerated | sha256 {_sha256(p)}")
             return 0
         _write_json(p, build_t3(os.path.join(REPO_ROOT, T2_FILE)))
         _log(f"✔ {p} | sha256 {_sha256(p)}")
         return 0
     if a.score:
         if not (a.dataset and a.run_name):
-            ap.error("--score cần --dataset --run_name")
+            ap.error("--score requires --dataset --run_name")
         score_run(a.dataset, a.run_name, a.drive_root, exp_root=a.exp_root, limit=a.limit, chunk=a.chunk,
                   ocr_backend=a.ocr_backend, ocr_template=a.ocr_template, ocr_max_chars=a.ocr_max_chars,
                   ocr_min_conf=a.ocr_min_conf)
@@ -624,13 +624,13 @@ def main() -> int:
         recs = _load_json(os.path.join(a.run_dir, "records.json"))
         ref = {p["question_id"]: p["prediction"] for p in _load_json(os.path.join(a.ref_dir, "predictions.json"))}
         p = parity(recs, ref)
-        print(f"trùng hệt run W11: {100 * p['identical']:.2f}% trên {p['n']} câu | lệch {p['n_mismatch']}")
+        print(f"identical to the W11 run: {100 * p['identical']:.2f}% on {p['n']} questions | mismatches {p['n_mismatch']}")
         for m in p["mismatches"][:10]:
             print(f"   {m['question_id']}: backend «{m['backend']}» / W11 «{m['w11']}»")
         if p["identical"] < PARITY_MIN:
-            print(f"❌ < {100 * PARITY_MIN:.0f}% -> DỪNG, gửi Claude output này (không chạy run đầy đủ)")
+            print(f"❌ < {100 * PARITY_MIN:.0f}% -> STOP, report this output for review (do not run the full run)")
             return 1
-        print(f"✅ ≥ {100 * PARITY_MIN:.0f}% -> backend tái hiện eval, chạy tiếp")
+        print(f"✅ ≥ {100 * PARITY_MIN:.0f}% -> the backend reproduces eval, continue")
         return 0
     if a.analyze:
         exp = a.exp_root or os.path.join(a.drive_root, "experiments")
@@ -642,7 +642,7 @@ def main() -> int:
             fp.write(rep)
         print(rep)
         return 0 if not s.get("errors") else 1
-    ap.error("chọn một: --score | --parity | --build_t3 | --analyze | --selftest")
+    ap.error("choose one: --score | --parity | --build_t3 | --analyze | --selftest")
     return 2
 
 

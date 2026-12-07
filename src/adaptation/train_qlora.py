@@ -1,53 +1,53 @@
 """
-train_qlora.py — Huấn luyện LoRA/QLoRA cho Qwen2.5-VL trên ViVQA / ViTextVQA.
+train_qlora.py — LoRA/QLoRA training for Qwen2.5-VL on ViVQA / ViTextVQA.
 
-RÀNG BUỘC CỨNG CỦA ĐỀ TÀI: chỉ PEFT, KHÔNG full fine-tuning.
-Trọng số gốc bị đóng băng (và lượng tử hoá 4-bit NF4); chỉ LoRA adapter được học.
-Bằng chứng tuân thủ được in ra và ghi vào train_log.json: số tham số trainable / tổng.
+HARD CONSTRAINT OF THE PROJECT: PEFT only, NO full fine-tuning.
+The base weights are frozen (and quantised to 4-bit NF4); only the LoRA adapter is trained.
+Evidence of compliance is printed and written to train_log.json: trainable parameters / total.
 
-Script này KHÔNG tự nạp model — nó dùng lại `src.models.vlm_loader.load_vlm_for_training`
-để mọi lựa chọn (lượng tử hoá, dtype, target_modules) chỉ nằm ở MỘT chỗ: configs/*.yaml.
+This script does NOT load the model itself — it reuses `src.models.vlm_loader.load_vlm_for_training`
+so that every choice (quantisation, dtype, target_modules) lives in ONE place: configs/*.yaml.
 
-Ba việc script này làm mà chưa có ở đâu trong repo:
-  1. Dựng mẫu huấn luyện: (ảnh + câu hỏi) -> prompt Y HỆT lúc eval, cộng câu trả lời đúng.
-     Prompt lúc train phải trùng prompt lúc eval, nếu không là lệch phân phối.
-  2. CHE NHÃN (label masking): chỉ tính loss trên phần ĐÁP ÁN. Nếu không che, model
-     học cách sinh lại câu hỏi và ảnh -> loss giảm đẹp nhưng chất lượng trả lời không lên.
-  3. Đo chi phí thật: giây/step và VRAM đỉnh -> dữ kiện để chốt `max_pixels` (W7).
+Three things this script does that exist nowhere else in the repo:
+  1. Builds training samples: (image + question) -> a prompt IDENTICAL to the eval prompt, plus the gold answer.
+     The training prompt must match the eval prompt, otherwise there is a distribution shift.
+  2. LABEL MASKING: the loss is computed only on the ANSWER part. Without masking the model
+     learns to regenerate the question and the image -> the loss drops nicely but answer quality does not improve.
+  3. Measures the real cost: seconds/step and peak VRAM -> evidence for fixing `max_pixels` (W7).
 
-Cách chạy (Colab, GPU):
-  # smoke run 30 step ở độ phân giải 512 token
+How to run (Colab, GPU):
+  # 30-step smoke run at 512-token resolution
   !python -u -m src.adaptation.train_qlora --dataset vivqa \
       --run_name W06_smoke_qlora_qwen25vl_vivqa_mp512_seed42 \
       --limit 200 --max_steps 30 --max_pixels 401408
 
-  # cùng vậy nhưng 1280 token -> so sánh chi phí
+  # the same at 1280 tokens -> cost comparison
   !python -u -m src.adaptation.train_qlora --dataset vivqa \
       --run_name W06_smoke_qlora_qwen25vl_vivqa_mp1280_seed42 \
       --limit 200 --max_steps 30 --max_pixels 1003520
 
-  # W08: QLoRA + OCR-enhanced prompting (B3) trên tập con cố định; B2-sub = cùng lệnh, bỏ --mode/--ocr_*
+  # W08: QLoRA + OCR-enhanced prompting (B3) on the fixed subset; B2-sub = the same command without --mode/--ocr_*
   !python -u -m src.adaptation.train_qlora --dataset vitextvqa_official \
       --data_file <drive>/data/vitextvqa_official/train_subset8000_byimage_seed42.json \
       --run_name W08_B3_qlora_ocr_... --epochs 1 --mode ocr --ocr_backend paddleocr
 
-  # W09: lặp lại B2-sub / B3 với seed huấn luyện khác (tập con train GIỮ NGUYÊN seed 42)
+  # W09: repeat B2-sub / B3 with another training seed (the training subset KEEPS seed 42)
   !python -u -m src.adaptation.train_qlora ... --seed 43
 
-  # W10: ablation cấu hình LoRA trên công thức B3 (H3: vị trí gắn, H4: rank)
-  !python -u -m src.adaptation.train_qlora ... --lora_targets all_linear_llm --lora_r 4   # A2, cùng ngân sách
+  # W10: LoRA configuration ablation on the B3 recipe (H3: placement, H4: rank)
+  !python -u -m src.adaptation.train_qlora ... --lora_targets all_linear_llm --lora_r 4   # A2, same budget
   !python -u -m src.adaptation.train_qlora ... --lora_r 64                                # A3, alpha = 128
 
-  # W11: adapter DÙNG CHUNG — train trộn nhiều dataset (thay --dataset/--data_file bằng --mix, lặp lại được)
+  # W11: SHARED adapter — train on a mix of datasets (replace --dataset/--data_file with --mix, repeatable)
   !python -u -m src.adaptation.train_qlora --run_name W11_SH_qlora_... --epochs 1 \
       --mix vivqa=data/vivqa/train.json \
       --mix vitextvqa_official=data/vitextvqa_official/train_subset8000_byimage_seed42.json \
       --mode ocr --ocr_backend paddledet_vietocr
-  (mỗi dataset tự dùng OCR cache mặc định của nó; thiết lập OCR phải trùng nhau, nếu không -> dừng)
+  (each dataset uses its own default OCR cache; the OCR settings must be identical, otherwise -> stop)
 
-Chạy tiếp sau khi Colab ngắt: chạy lại ĐÚNG lệnh cũ (cùng --run_name) -> tự resume.
+Resume after a Colab disconnect: re-run EXACTLY the same command (same --run_name) -> resumes automatically.
 
-Kiểm thử offline (không GPU, không mạng, không cần torch):
+Offline test (no GPU, no network, no torch needed):
   python -m src.adaptation.train_qlora --selftest
 """
 from __future__ import annotations
@@ -66,26 +66,26 @@ from typing import Any, Dict, List, Optional, Tuple
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_DRIVE_ROOT = "/content/drive/MyDrive/ViVQA-VLM"
 
-# File train của từng dataset (đường dẫn tương đối so với drive_root).
+# Training file of each dataset (path relative to drive_root).
 DATASETS = {
     "vivqa": {"train_rel": "data/vivqa/train.json"},
     "vitextvqa_official": {"train_rel": "data/vitextvqa_official/train.json"},
 }
-OCR_MODES = {"ocr", "ocr_rag"}   # khớp src.prompting.builder.OCR_MODES (giữ module này import được không cần gì)
+OCR_MODES = {"ocr", "ocr_rag"}   # matches src.prompting.builder.OCR_MODES (keeps this module importable without dependencies)
 
-IGNORE_INDEX = -100          # quy ước của PyTorch: vị trí có nhãn -100 bị BỎ QUA khi tính loss
-QWEN_TURN_END = "<|im_end|>"  # token kết thúc lượt nói của Qwen2.5; phải có để model biết dừng
+IGNORE_INDEX = -100          # PyTorch convention: positions labelled -100 are IGNORED when computing the loss
+QWEN_TURN_END = "<|im_end|>"  # Qwen2.5 end-of-turn token; required so the model knows when to stop
 
 
 # --------------------------------------------------------------------------- #
-# Tiện ích chung (giữ đồng bộ với src/eval/run_baseline.py)
+# Shared utilities (keep in sync with src/eval/run_baseline.py)
 # --------------------------------------------------------------------------- #
 def _log(msg: str) -> None:
     print(msg, flush=True)
 
 
 def _write_json(path: str, obj: Any, indent: Optional[int] = 2) -> None:
-    """Ghi .tmp rồi đổi tên -> không bao giờ để lại file dở dang."""
+    """Write .tmp then rename -> never leaves a half-written file."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fp:
@@ -110,73 +110,73 @@ def git_commit() -> str:
 
 
 # --------------------------------------------------------------------------- #
-# 1) CHE NHÃN — hàm thuần Python, tách riêng để kiểm thử được KHÔNG cần GPU
+# 1) LABEL MASKING — pure Python function, kept separate so it can be tested WITHOUT a GPU
 # --------------------------------------------------------------------------- #
 def build_labels(input_id_rows: List[List[int]], prompt_lens: List[int],
                  attention_rows: List[List[int]]) -> List[List[int]]:
     """
-    Dựng nhãn cho loss: chỉ giữ phần ĐÁP ÁN, che phần prompt và phần padding.
+    Build the labels for the loss: keep only the ANSWER part, mask the prompt and the padding.
 
-    Vì sao cần: model sinh văn bản học bằng cách đoán token kế tiếp trên TOÀN chuỗi.
-    Nếu không che, nó dành phần lớn sức học để sinh lại câu hỏi và các token ảnh —
-    loss trông đẹp nhưng không giúp trả lời đúng hơn.
+    Why: a generative model learns by predicting the next token over the WHOLE sequence.
+    Without masking it spends most of its capacity regenerating the question and the image tokens —
+    the loss looks good but answers do not get better.
 
-    Giả định: padding bên PHẢI (padding_side='right'), nên phần prompt luôn nằm ở
-    đầu chuỗi: vị trí [0, prompt_len) là prompt, sau đó là đáp án, cuối là padding.
+    Assumption: RIGHT padding (padding_side='right'), so the prompt is always at the
+    start of the sequence: positions [0, prompt_len) are the prompt, then the answer, then padding.
 
     Args:
-        input_id_rows:  input_ids của từng mẫu (đã pad) dưới dạng list số nguyên.
-        prompt_lens:    số token của riêng phần prompt (đã tính cả token ảnh) mỗi mẫu.
-        attention_rows: attention_mask tương ứng (1 = token thật, 0 = padding).
+        input_id_rows:  input_ids of each sample (padded) as lists of integers.
+        prompt_lens:    number of tokens of the prompt part only (image tokens included) per sample.
+        attention_rows: the matching attention_mask (1 = real token, 0 = padding).
 
     Returns:
-        List nhãn cùng kích thước, vị trí bị bỏ qua mang giá trị IGNORE_INDEX.
+        A list of labels of the same size; ignored positions hold IGNORE_INDEX.
     """
     if not (len(input_id_rows) == len(prompt_lens) == len(attention_rows)):
-        raise ValueError("input_ids, prompt_lens, attention_mask phải cùng số mẫu")
+        raise ValueError("input_ids, prompt_lens, attention_mask must have the same number of samples")
 
     labels: List[List[int]] = []
     for ids, p_len, attn in zip(input_id_rows, prompt_lens, attention_rows):
         if len(ids) != len(attn):
-            raise ValueError("input_ids và attention_mask phải cùng độ dài")
+            raise ValueError("input_ids and attention_mask must have the same length")
         if p_len > len(ids):
-            raise ValueError(f"prompt_len ({p_len}) dài hơn cả chuỗi ({len(ids)})")
+            raise ValueError(f"prompt_len ({p_len}) is longer than the whole sequence ({len(ids)})")
         row = [
             IGNORE_INDEX if (i < p_len or attn[i] == 0) else ids[i]
             for i in range(len(ids))
         ]
         if all(v == IGNORE_INDEX for v in row):
-            raise ValueError("Một mẫu bị che toàn bộ -> không còn gì để học (đáp án rỗng?)")
+            raise ValueError("A sample is fully masked -> nothing left to learn (empty answer?)")
         labels.append(row)
     return labels
 
 
 # --------------------------------------------------------------------------- #
-# 2) Dựng văn bản huấn luyện — cũng thuần Python, kiểm thử được offline
+# 2) Build the training text — also pure Python, testable offline
 # --------------------------------------------------------------------------- #
 def build_target_text(answer: str, turn_end: str = QWEN_TURN_END) -> str:
     """
-    Phần model phải sinh ra: đáp án + token kết thúc lượt.
+    The part the model must generate: the answer + the end-of-turn token.
 
-    Không có token kết thúc thì model không học được khi nào NÊN DỪNG — đúng lỗi
-    'trả lời lan man' đã thấy ở baseline W5.
+    Without the end-of-turn token the model cannot learn WHEN TO STOP — exactly the
+    'rambling answer' error seen in the W5 baseline.
     """
-    answer = " ".join(str(answer).split())          # gọn khoảng trắng, giữ nguyên dấu tiếng Việt
+    answer = " ".join(str(answer).split())          # tidy whitespace, keep Vietnamese diacritics
     if not answer:
-        raise ValueError("Đáp án rỗng — mẫu này phải bị loại trước khi vào batch")
+        raise ValueError("Empty answer — this sample must be dropped before it enters a batch")
     return answer + turn_end
 
 
 def plan_schedule(n_samples: int, batch_size: int, grad_accum: int, epochs: float,
                   warmup_ratio: float, max_steps: Optional[int] = None) -> Dict[str, int]:
     """
-    Quy đổi lịch huấn luyện sang SỐ STEP.
+    Convert the training schedule into a NUMBER OF STEPS.
 
-    Vì sao cần: `TrainingArguments` của transformers 5.x chỉ nhận `warmup_steps`,
-    không còn `warmup_ratio`. Nhưng config của dự án khai báo theo TỈ LỆ (hợp lý hơn
-    vì không phụ thuộc kích thước dataset), nên phải quy đổi ở đây — một chỗ duy nhất.
+    Why: `TrainingArguments` in transformers 5.x only accepts `warmup_steps`,
+    not `warmup_ratio`. The project config is stated as a RATIO (more sensible
+    because it does not depend on dataset size), so it is converted here — in one single place.
 
-    Trả về: {"steps_per_epoch", "total_steps", "warmup_steps"}.
+    Returns: {"steps_per_epoch", "total_steps", "warmup_steps"}.
     """
     import math
     eff_batch = max(int(batch_size) * int(grad_accum), 1)
@@ -190,17 +190,17 @@ def plan_schedule(n_samples: int, batch_size: int, grad_accum: int, epochs: floa
 
 def pick_answer(sample: Dict[str, Any]) -> str:
     """
-    ViVQA mỗi câu 1 đáp án; ViTextVQA có thể nhiều. Quy ước: lấy đáp án ĐẦU TIÊN.
-    Ghi vào log để tái lập; đổi quy ước phải đổi ở đây, một chỗ duy nhất.
+    ViVQA has 1 answer per question; ViTextVQA may have several. Convention: take the FIRST answer.
+    Recorded in the log for reproducibility; a change of convention must be made here, in one single place.
     """
     answers = sample.get("answers") or []
     if not answers:
-        raise ValueError(f"Mẫu {sample.get('question_id')} không có đáp án")
+        raise ValueError(f"Sample {sample.get('question_id')} has no answer")
     return str(answers[0])
 
 
 def filter_trainable(samples: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[str]]:
-    """Loại mẫu không train được (đáp án rỗng, thiếu ảnh). Trả (mẫu_giữ, id_bị_loại)."""
+    """Drop samples that cannot be trained on (empty answer, missing image). Returns (kept_samples, dropped_ids)."""
     keep, dropped = [], []
     for s in samples:
         answers = [a for a in (s.get("answers") or []) if str(a).strip()]
@@ -214,15 +214,15 @@ def filter_trainable(samples: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]
     return keep, dropped
 
 
-MAX_DROP_FRAC = 0.01   # loại > 1% mẫu = gần như chắc chắn thiếu ảnh (chép dở), không phải dữ liệu xấu
+MAX_DROP_FRAC = 0.01   # dropping > 1% of samples = almost certainly missing images (incomplete copy), not bad data
 
 
 def check_drop_ratio(n_keep: int, n_drop: int, image_dir: str = "", max_frac: float = MAX_DROP_FRAC) -> None:
-    """Dừng hẳn nếu bị loại quá nhiều mẫu: train âm thầm trên dữ liệu thiếu sẽ làm sai lệch kết quả."""
+    """Stop outright if too many samples are dropped: silently training on incomplete data would bias the results."""
     total = n_keep + n_drop
     if total and n_drop / total > max_frac:
-        raise ValueError(f"Bị loại {n_drop}/{total} mẫu (> {max_frac:.0%}) — gần như chắc chắn thiếu ảnh ở "
-                         f"{image_dir or 'thư mục ảnh'}. Chạy lại (ảnh sẽ được chép bù) hoặc kiểm tra dữ liệu.")
+        raise ValueError(f"Dropped {n_drop}/{total} samples (> {max_frac:.0%}) — almost certainly missing images in "
+                         f"{image_dir or 'the image folder'}. Run again (missing images will be copied) or check the data.")
 
 
 # --------------------------------------------------------------------------- #
@@ -237,7 +237,7 @@ def load_config(path: str, max_pixels: Optional[int] = None, dtype: Optional[str
                 lora_r: Optional[int] = None,
                 lora_alpha: Optional[int] = None,
                 lora_targets: Optional[str] = None) -> Dict[str, Any]:
-    """Đọc config + cho phép ghi đè vài tham số qua CLI (phục vụ ablation, không sửa file gốc)."""
+    """Read the config + allow overriding a few parameters via the CLI (for ablations, without editing the original file)."""
     import yaml
     with open(path, encoding="utf-8") as fp:
         cfg = yaml.safe_load(fp)
@@ -248,26 +248,26 @@ def load_config(path: str, max_pixels: Optional[int] = None, dtype: Optional[str
         cfg.setdefault("quantization", {})["bnb_4bit_compute_dtype"] = dtype
     if mode is not None:
         cfg["prompting"]["mode"] = mode
-    # Ba núm vặn TỐC ĐỘ: quan trọng khi VRAM còn dư mà GPU chưa được dùng hết công suất.
+    # Three SPEED knobs: they matter when VRAM is left over but the GPU is not fully used.
     if batch_size is not None:
         cfg["training"]["per_device_batch_size"] = int(batch_size)
     if grad_accum is not None:
         cfg["training"]["gradient_accumulation_steps"] = int(grad_accum)
     if grad_checkpointing is not None:
         cfg["training"]["gradient_checkpointing"] = bool(grad_checkpointing)
-    # Số epoch quyết định CẢ lịch learning rate (warmup + decay trải trên toàn bộ step),
-    # nên 1 epoch của lịch 3 epoch KHÁC một run 1 epoch -> ghi đè ở đây, có trong chữ ký.
+    # The number of epochs determines the WHOLE learning-rate schedule (warmup + decay spread over all steps),
+    # so 1 epoch of a 3-epoch schedule DIFFERS from a 1-epoch run -> overridden here, part of the signature.
     if epochs is not None:
         cfg["training"]["epochs"] = float(epochs)
-    # W09: seed huấn luyện (khởi tạo LoRA, thứ tự batch, dropout) để đo độ ổn định theo seed.
-    # cfg["run"]["seed"] nằm trong chữ ký run -> seed khác = run khác (không resume nhầm).
-    # None -> giữ seed của file config (42): chữ ký các run cũ KHÔNG đổi.
+    # W09: training seed (LoRA initialisation, batch order, dropout) to measure seed stability.
+    # cfg["run"]["seed"] is part of the run signature -> different seed = different run (no wrong resume).
+    # None -> keep the config file seed (42): signatures of old runs do NOT change.
     if seed is not None:
         cfg["run"]["seed"] = int(seed)
-    # W10: ablation cấu hình LoRA (H3: vị trí gắn, H4: rank). Ba khoá đều nằm trong cfg["lora"]
-    # -> có trong chữ ký run. None -> giữ file config: chữ ký các run W07–W09 KHÔNG đổi.
-    # Đổi r mà không truyền alpha -> alpha = 2·r (giữ hệ số scale alpha/r = 2 như cấu hình gốc r16/α32),
-    # để so sánh rank không bị lẫn với thay đổi độ lớn bước cập nhật.
+    # W10: LoRA configuration ablation (H3: placement, H4: rank). All three keys live in cfg["lora"]
+    # -> part of the run signature. None -> keep the config file: signatures of W07–W09 runs do NOT change.
+    # Changing r without passing alpha -> alpha = 2·r (keeps the scale alpha/r = 2 as in the original r16/α32 configuration),
+    # so that the rank comparison is not confounded with a change in update step size.
     if lora_targets is not None:
         from src.adaptation.lora_targets import preset_target_modules
         cfg["lora"]["target_modules"] = preset_target_modules(lora_targets)
@@ -281,16 +281,16 @@ def load_config(path: str, max_pixels: Optional[int] = None, dtype: Optional[str
 
 
 # --------------------------------------------------------------------------- #
-# 3b) Chạy tiếp (resume) an toàn — thuần Python, kiểm thử được không cần GPU
+# 3b) Safe resume — pure Python, testable without a GPU
 # --------------------------------------------------------------------------- #
 CKPT_PREFIX = "checkpoint-"
 SIGNATURE_FILE = "run_signature.json"
-# Khoá chỉ ảnh hưởng CÁCH LƯU, không ảnh hưởng phép tính -> không đưa vào chữ ký
+# The key only affects HOW results are stored, not the computation -> not part of the signature
 _SIG_EXCLUDE_TRAINING = ("save_strategy", "save_steps", "save_total_limit", "logging_steps")
 
 
 def find_resume_checkpoint(ckpt_dir: str) -> Optional[str]:
-    """Checkpoint HOÀN CHỈNH mới nhất (checkpoint-N có trainer_state.json), hoặc None."""
+    """Latest COMPLETE checkpoint (checkpoint-N with trainer_state.json), or None."""
     if not os.path.isdir(ckpt_dir):
         return None
     best, best_step = None, -1
@@ -302,7 +302,7 @@ def find_resume_checkpoint(ckpt_dir: str) -> Optional[str]:
         except ValueError:
             continue
         path = os.path.join(ckpt_dir, name)
-        # Checkpoint đang ghi dở khi Colab đứt sẽ thiếu trainer_state.json -> bỏ qua
+        # A checkpoint being written when Colab disconnects lacks trainer_state.json -> skip it
         if os.path.isfile(os.path.join(path, "trainer_state.json")) and step > best_step:
             best, best_step = path, step
     return best
@@ -310,12 +310,12 @@ def find_resume_checkpoint(ckpt_dir: str) -> Optional[str]:
 
 def session_losses(hf_train_loss: float, global_step: int, session_steps: int,
                    log_history: List[Dict[str, Any]]) -> Dict[str, float]:
-    """Loss báo cáo đúng cả khi chạy tiếp từ checkpoint.
+    """Loss that is reported correctly even when continuing from a checkpoint.
 
-    transformers 5.x tính train_loss = (tổng loss các step CỦA PHIÊN NÀY) / global_step,
-    mà global_step gồm cả các step đã chạy trước khi resume -> loss bị kéo thấp
-    (vd. 7 step/12 -> thấp ~42%). Hiệu chỉnh: nhân lại global_step / session_steps.
-    Không resume thì session_steps == global_step -> giữ nguyên giá trị cũ.
+    transformers 5.x computes train_loss = (sum of the losses of the steps IN THIS SESSION) / global_step,
+    but global_step also includes the steps run before resuming -> the loss is pulled down
+    (e.g. 7 steps/12 -> ~42% too low). Correction: multiply back by global_step / session_steps.
+    Without resume session_steps == global_step -> the old value is kept.
     """
     nan = float("nan")
     mean = (float(hf_train_loss) * global_step / session_steps) if session_steps else nan
@@ -327,7 +327,7 @@ def session_losses(hf_train_loss: float, global_step: int, session_steps: int,
 
 def run_signature(cfg: Dict[str, Any], data_sha256: str, n_samples: int,
                   limit: Optional[int], max_steps: Optional[int]) -> Dict[str, Any]:
-    """Dấu vân tay của MỘT run: mọi thứ ảnh hưởng phép tính. Khác chữ ký = run khác."""
+    """Fingerprint of ONE run: everything that affects the computation. Different signature = different run."""
     c = copy.deepcopy(cfg)
     c.get("run", {}).pop("name", None)
     for k in _SIG_EXCLUDE_TRAINING:
@@ -340,17 +340,17 @@ def run_signature(cfg: Dict[str, Any], data_sha256: str, n_samples: int,
 
 def check_or_write_signature(out_dir: str, sig: Dict[str, Any]) -> bool:
     """
-    Lần đầu: ghi chữ ký. Lần sau (chạy tiếp): chữ ký PHẢI trùng, nếu không báo lỗi —
-    tránh nối checkpoint của cấu hình/dữ liệu cũ vào một run mới (trộn kết quả).
-    Trả True nếu chữ ký đã tồn tại và khớp.
+    First time: write the signature. Later (resume): the signature MUST match, otherwise raise an error —
+    prevents appending checkpoints of an old configuration/data to a new run (mixed results).
+    Returns True if the signature already exists and matches.
     """
     path = os.path.join(out_dir, SIGNATURE_FILE)
     if os.path.exists(path):
         with open(path, encoding="utf-8") as fp:
             old = json.load(fp)
         if old.get("sha256") != sig["sha256"]:
-            raise ValueError(f"{path} khác cấu hình/dữ liệu hiện tại -> dùng run_name mới "
-                             f"(hoặc xoá thư mục run cũ nếu thật sự muốn train lại từ đầu)")
+            raise ValueError(f"{path} differs from the current configuration/data -> use a new run_name "
+                             f"(or delete the old run folder if you really want to retrain from scratch)")
         return True
     _write_json(path, sig)
     return False
@@ -360,18 +360,18 @@ def attach_ocr_for_training(cfg: Dict[str, Any], samples: List[Dict[str, Any]], 
                             ocr_backend: Optional[str], ocr_cache: Optional[str], ocr_template: Optional[str],
                             ocr_max_chars: Optional[int], ocr_min_conf: Optional[float]) -> Optional[Dict[str, Any]]:
     """
-    W08: mode OCR -> gắn OCR vào mẫu + ghi thiết lập vào cfg["prompting"]["ocr"] (nằm trong chữ ký run).
-    Phải gọi TRƯỚC run_signature. Không phải mode OCR -> cfg giữ nguyên (chữ ký run cũ không đổi).
+    W08: OCR mode -> attach OCR to the samples + write the settings to cfg["prompting"]["ocr"] (part of the run signature).
+    Must be called BEFORE run_signature. Not an OCR mode -> cfg unchanged (old run signatures do not change).
     """
     from src.data.ocr import OCR_DEFAULTS, default_cache_path, setup_ocr_prompting
     use_ocr = cfg["prompting"]["mode"] in OCR_MODES
     extra = [ocr_template, ocr_max_chars, ocr_min_conf]
     if (ocr_backend or ocr_cache or any(v is not None for v in extra)) and not use_ocr:
-        raise ValueError("--ocr_* chỉ dùng với --mode ocr")
+        raise ValueError("--ocr_* can only be used with --mode ocr")
     if not use_ocr:
         return None
     if not (ocr_backend or ocr_cache):
-        raise ValueError("--mode ocr cần --ocr_backend (vd paddleocr) hoặc --ocr_cache")
+        raise ValueError("--mode ocr requires --ocr_backend (e.g. paddleocr) or --ocr_cache")
     path = ocr_cache or default_cache_path(drive_root, dataset, ocr_backend)
     return setup_ocr_prompting(
         cfg, samples, path,
@@ -381,52 +381,52 @@ def attach_ocr_for_training(cfg: Dict[str, Any], samples: List[Dict[str, Any]], 
 
 
 # --------------------------------------------------------------------------- #
-# 3c) W11 — train TRỘN nhiều dataset (adapter dùng chung). Thuần Python, kiểm thử offline được.
+# 3c) W11 — train on a MIX of datasets (shared adapter). Pure Python, testable offline.
 # --------------------------------------------------------------------------- #
-# Thiết lập OCR phải TRÙNG giữa các dataset (cùng engine, cùng template/ngưỡng) — chỉ phần ảnh (subset) khác nhau.
+# OCR settings must be IDENTICAL across datasets (same engine, same template/threshold) — only the image subset differs.
 MIX_COMMON_OCR_KEYS = ("backend", "cache_format", "engine", "cache_file", "template", "max_chars", "min_conf")
 MIX_ORDER_NOTE = "ghép các phần theo thứ tự --mix, xáo bằng random.Random(seed), rồi RandomSampler(seed) của Trainer"
 
 
 def parse_mix(items: Optional[List[str]]) -> List[Tuple[str, str]]:
-    """['vivqa=data/vivqa/train.json', ...] -> [('vivqa', 'data/vivqa/train.json'), ...]. Cần >= 2 dataset khác nhau."""
+    """['vivqa=data/vivqa/train.json', ...] -> [('vivqa', 'data/vivqa/train.json'), ...]. Needs >= 2 different datasets."""
     parts: List[Tuple[str, str]] = []
     for it in items or []:
         if "=" not in it:
-            raise ValueError(f"--mix '{it}' sai dạng, cần DATASET=FILE (vd vivqa=data/vivqa/train.json)")
+            raise ValueError(f"--mix '{it}' is malformed, DATASET=FILE expected (e.g. vivqa=data/vivqa/train.json)")
         ds, path = (x.strip() for x in it.split("=", 1))
         if ds not in DATASETS:
-            raise ValueError(f"--mix: dataset '{ds}' không hợp lệ (có: {list(DATASETS)})")
+            raise ValueError(f"--mix: dataset '{ds}' is invalid (available: {list(DATASETS)})")
         if not path:
-            raise ValueError(f"--mix: thiếu file cho {ds}")
+            raise ValueError(f"--mix: missing file for {ds}")
         parts.append((ds, path))
     if len(parts) < 2:
-        raise ValueError("--mix cần ít nhất 2 phần (2 dataset)")
+        raise ValueError("--mix requires at least 2 parts (2 datasets)")
     if len({d for d, _ in parts}) != len(parts):
-        raise ValueError("--mix: mỗi dataset chỉ được xuất hiện một lần")
+        raise ValueError("--mix: each dataset may appear only once")
     return parts
 
 
 def merge_ocr_settings(by_ds: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
-    """Gộp cfg['prompting']['ocr'] của từng phần thành MỘT mục (vào chữ ký run). Khác thiết lập -> lỗi."""
+    """Merge each part's cfg['prompting']['ocr'] into ONE entry (into the run signature). Different settings -> error."""
     first_ds, first = next(iter(by_ds.items()))
     for ds, o in by_ds.items():
         diff = {k: (first.get(k), o.get(k)) for k in MIX_COMMON_OCR_KEYS if first.get(k) != o.get(k)}
         if diff:
-            raise ValueError(f"OCR của '{ds}' khác '{first_ds}' ở {diff} -> các dataset phải dùng CÙNG engine "
-                             f"và thiết lập OCR (adapter dùng chung = một luật prompt cho mọi câu)")
+            raise ValueError(f"OCR of '{ds}' differs from '{first_ds}' in {diff} -> all datasets must use the SAME OCR engine "
+                             f"and settings (shared adapter = one prompt rule for every question)")
     merged = {k: copy.deepcopy(first.get(k)) for k in MIX_COMMON_OCR_KEYS}
     merged["subset_sha256_by_dataset"] = {ds: o["subset_sha256"] for ds, o in by_ds.items()}
     return merged
 
 
 def mixed_data_sha(parts: List[Tuple[str, str]]) -> str:
-    """Dấu vân tay dữ liệu của run trộn: sha256 của [(dataset, sha256 file), ...] theo thứ tự --mix."""
+    """Data fingerprint of a mixed run: sha256 of [(dataset, file sha256), ...] in --mix order."""
     return hashlib.sha256(json.dumps([list(p) for p in parts], ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 def shuffle_mixed(samples: List[Dict[str, Any]], seed: int) -> List[Dict[str, Any]]:
-    """Xáo đều các dataset với nhau (tái lập được). Trainer cũng xáo lại -> đây là lớp bảo đảm thứ hai."""
+    """Shuffle the datasets together evenly (reproducible). The Trainer shuffles again -> this is a second safeguard."""
     import random
     out = list(samples)
     random.Random(seed).shuffle(out)
@@ -437,8 +437,8 @@ def prepare_mixed(cfg: Dict[str, Any], mix: List[Tuple[str, str]], drive_root: s
                   ocr_backend: Optional[str], ocr_template: Optional[str], ocr_max_chars: Optional[int],
                   ocr_min_conf: Optional[float], image_dirs: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """
-    Nạp + lọc + gắn OCR cho TỪNG phần như một run đơn (cùng hàm, cùng ngưỡng loại mẫu), rồi ghép + xáo.
-    Ghi cfg['prompting']['ocr'] (đã gộp) TRƯỚC khi tính chữ ký run. image_dirs: chỉ dùng khi kiểm thử offline.
+    Load + filter + attach OCR for EACH part like a single run (same functions, same sample-drop threshold), then merge + shuffle.
+    Writes cfg['prompting']['ocr'] (merged) BEFORE the run signature is computed. image_dirs: only used in offline tests.
     """
     from src.data.vivqa_dataset import load_vivqa
     samples: List[Dict[str, Any]] = []
@@ -456,7 +456,7 @@ def prepare_mixed(cfg: Dict[str, Any], mix: List[Tuple[str, str]], drive_root: s
         part = load_vivqa(f, image_dir=idir, max_samples=limit)
         part, drop = filter_trainable(part)
         if not part:
-            raise ValueError(f"{ds}: không còn mẫu nào train được sau khi lọc")
+            raise ValueError(f"{ds}: no trainable samples left after filtering")
         check_drop_ratio(len(part), len(drop), idir)
         for s in part:
             s["source_dataset"] = ds
@@ -479,15 +479,15 @@ def prepare_mixed(cfg: Dict[str, Any], mix: List[Tuple[str, str]], drive_root: s
 
 
 # --------------------------------------------------------------------------- #
-# 4) Dataset + Collator (cần torch/transformers -> import trễ bên trong)
+# 4) Dataset + Collator (need torch/transformers -> imported lazily inside)
 # --------------------------------------------------------------------------- #
 def make_collate_fn(processor, cfg: Dict[str, Any]):
     """
-    Trả về hàm gom nhiều mẫu thành 1 batch đúng định dạng Qwen2.5-VL.
+    Return the function that collates several samples into one batch in the Qwen2.5-VL format.
 
-    Với VLM đây là chỗ hay sai nhất, vì độ dài prompt PHỤ THUỘC ẢNH: mỗi ảnh nở ra
-    một số token khác nhau tuỳ độ phân giải. Nên prompt_len phải đo bằng cách cho
-    processor xử lý riêng phần prompt + đúng ảnh đó, không đoán bằng độ dài chữ.
+    For a VLM this is where things most often go wrong, because the prompt length DEPENDS ON THE IMAGE: each image expands into
+    a different number of tokens depending on its resolution. So prompt_len must be measured by letting the
+    processor handle the prompt part + exactly that image on its own, not guessed from the text length.
     """
     import torch
     from PIL import Image
@@ -495,14 +495,14 @@ def make_collate_fn(processor, cfg: Dict[str, Any]):
     from src.prompting.builder import prompt_for_sample, to_chat_messages
 
     prompting = cfg["prompting"]
-    # Padding bên PHẢI: build_labels giả định prompt nằm ở đầu chuỗi.
+    # RIGHT padding: build_labels assumes the prompt is at the start of the sequence.
     processor.tokenizer.padding_side = "right"
 
     def collate(batch: List[Dict[str, Any]]):
         texts, prompt_texts, images_per_sample = [], [], []
         for s in batch:
             image = Image.open(s["image_path"]).convert("RGB")
-            # Cùng hàm dựng prompt với lúc eval (run_eval) -> train/eval không lệch prompt (kể cả dòng OCR)
+            # Same prompt builder as at eval time (run_eval) -> no train/eval prompt mismatch (including the OCR line)
             messages = to_chat_messages(image, prompt_for_sample(s, prompting))
             prompt_only = processor.apply_chat_template(
                 messages, tokenize=False, add_generation_prompt=True)
@@ -514,7 +514,7 @@ def make_collate_fn(processor, cfg: Dict[str, Any]):
         flat_images = [img for imgs in images_per_sample for img in imgs]
         inputs = processor(text=texts, images=flat_images, padding=True, return_tensors="pt")
 
-        # Đo độ dài prompt của TỪNG mẫu (riêng lẻ, không pad) -> mốc để che nhãn.
+        # Measure the prompt length of EACH sample (individually, no padding) -> the boundary for label masking.
         prompt_lens = []
         for p_text, imgs in zip(prompt_texts, images_per_sample):
             enc = processor(text=[p_text], images=imgs, padding=False, return_tensors="pt")
@@ -529,7 +529,7 @@ def make_collate_fn(processor, cfg: Dict[str, Any]):
 
 
 # --------------------------------------------------------------------------- #
-# 5) Quy trình huấn luyện
+# 5) Training procedure
 # --------------------------------------------------------------------------- #
 def train(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
           data_file: Optional[str] = None, out_root: Optional[str] = None,
@@ -549,12 +549,12 @@ def train(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
           lora_targets: Optional[str] = None,
           mix: Optional[List[Tuple[str, str]]] = None) -> Dict[str, Any]:
     """
-    Nạp data -> nạp model + LoRA -> train -> lưu adapter + train_log.json.
+    Load data -> load model + LoRA -> train -> save the adapter + train_log.json.
 
-    Chịu được việc Colab ngắt giữa chừng: checkpoint lưu mỗi `save_steps` step vào
-    <out_dir>/checkpoints/; chạy lại ĐÚNG lệnh cũ -> tự chạy tiếp từ checkpoint mới nhất
-    (sau khi kiểm tra chữ ký cấu hình + dữ liệu khớp). Adapter cuối mỗi epoch lưu riêng
-    ở <adapter_dir>/epoch_<k>/ để chọn epoch tốt nhất trên tập dev.
+    Survives Colab disconnects: a checkpoint is saved every `save_steps` steps to
+    <out_dir>/checkpoints/; re-running the SAME command -> automatically resumes from the latest checkpoint
+    (after checking that the configuration + data signature matches). The adapter at the end of each epoch is saved separately
+    in <adapter_dir>/epoch_<k>/ so the best epoch can be chosen on the dev set.
     """
     import torch
     from transformers import Trainer, TrainerCallback, TrainingArguments, set_seed
@@ -562,12 +562,12 @@ def train(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
     from src.models.vlm_loader import load_vlm_for_training
 
     if mix:
-        # W11: run trộn — mỗi phần tự khai file + dùng OCR cache mặc định của dataset đó
+        # W11: mixed run — each part declares its own file + uses that dataset's default OCR cache
         if dataset or data_file or image_dir or ocr_cache:
-            raise ValueError("--mix không dùng cùng --dataset / --data_file / image_dir / --ocr_cache")
+            raise ValueError("--mix cannot be combined with --dataset / --data_file / image_dir / --ocr_cache")
         dataset_label = "mixed:" + "+".join(d for d, _ in mix)
     elif dataset not in DATASETS:
-        raise ValueError(f"--dataset phải là một trong {list(DATASETS)}")
+        raise ValueError(f"--dataset must be one of {list(DATASETS)}")
     else:
         dataset_label = dataset
 
@@ -592,19 +592,19 @@ def train(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
     _log(f"   out  : {out_dir}")
     _log(f"   adapt: {adapter_dir}")
 
-    # --- Dữ liệu ---
+    # --- Data ---
     parts_meta = None
     if mix:
         mixed = prepare_mixed(cfg, mix, drive_root, limit, ocr_backend, ocr_template, ocr_max_chars, ocr_min_conf)
         samples, dropped, parts_meta = mixed["samples"], mixed["dropped"], mixed["parts"]
         ocr_stats, data_sha = mixed["ocr_stats"], mixed["data_sha"]
         for p in parts_meta:
-            _log(f"   {p['dataset']}: {p['num_samples']} mẫu (loại {p['num_dropped']}) | sha256 {p['data_file_sha256'][:12]}")
-        _log(f"   TỔNG {len(samples)} mẫu train, đã xáo lẫn ({MIX_ORDER_NOTE})")
+            _log(f"   {p['dataset']}: {p['num_samples']} samples (dropped {p['num_dropped']}) | sha256 {p['data_file_sha256'][:12]}")
+        _log(f"   TOTAL {len(samples)} train samples, interleaved ({MIX_ORDER_NOTE})")
         if ocr_stats:
             o = cfg["prompting"]["ocr"]
             _log(f"   OCR: {o['cache_file']} ({o['backend']}) | template {o['template']} | max_chars {o['max_chars']} | "
-                 f"min_conf {o['min_conf']} | % mẫu có dòng OCR: "
+                 f"min_conf {o['min_conf']} | % samples with an OCR line: "
                  + ", ".join(f"{d} {s['pct_samples_with_text']}%" for d, s in ocr_stats.items()))
     else:
         if image_dir is None:
@@ -613,18 +613,18 @@ def train(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
         samples = load_vivqa(data_file, image_dir=image_dir, max_samples=limit)
         samples, dropped = filter_trainable(samples)
         if not samples:
-            raise ValueError("Không còn mẫu nào train được sau khi lọc")
+            raise ValueError("No trainable samples left after filtering")
         check_drop_ratio(len(samples), len(dropped), image_dir)
-        _log(f"   {len(samples)} mẫu train (loại {len(dropped)} mẫu thiếu ảnh/đáp án)")
+        _log(f"   {len(samples)} train samples (dropped {len(dropped)} samples missing image/answer)")
         ocr_stats = attach_ocr_for_training(cfg, samples, drive_root, dataset, ocr_backend, ocr_cache,
                                             ocr_template, ocr_max_chars, ocr_min_conf)
         if ocr_stats:
             o = cfg["prompting"]["ocr"]
             _log(f"   OCR: {o['cache_file']} ({o['backend']}) | template {o['template']} | max_chars {o['max_chars']} | "
-                 f"min_conf {o['min_conf']} | {ocr_stats['pct_samples_with_text']}% mẫu có chữ")
+                 f"min_conf {o['min_conf']} | {ocr_stats['pct_samples_with_text']}% samples with text")
         data_sha = _sha256(data_file)
 
-    # --- Chạy tiếp hay chạy mới? (kiểm tra TRƯỚC khi nạp model 4 phút) ---
+    # --- Resume or start fresh? (checked BEFORE the 4-minute model load) ---
     t = cfg["training"]
     if save_steps is not None:
         t["save_steps"] = int(save_steps)
@@ -633,22 +633,22 @@ def train(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
     sig_existed = check_or_write_signature(out_dir, sig)
     resume_from = find_resume_checkpoint(ckpt_dir)
     if resume_from:
-        _log(f"   ↻ CHẠY TIẾP từ {os.path.basename(resume_from)} (chữ ký cấu hình khớp)")
+        _log(f"   ↻ RESUMING from {os.path.basename(resume_from)} (configuration signature matches)")
     elif sig_existed:
-        _log("   chữ ký khớp nhưng chưa có checkpoint hoàn chỉnh -> train lại từ đầu")
+        _log("   signature matches but no complete checkpoint yet -> retrain from scratch")
 
-    # --- Model + LoRA (PEFT-only; ràng buộc nằm trong vlm_loader) ---
-    _log("   nạp model + gắn LoRA...")
+    # --- Model + LoRA (PEFT-only; the constraint lives in vlm_loader) ---
+    _log("   loading model + attaching LoRA...")
     model, processor = load_vlm_for_training(cfg)
-    model.config.use_cache = False                  # bắt buộc khi bật gradient checkpointing
-    # W10: kiểm LoRA gắn đúng chỗ (không lọt vision tower, đủ lớp mỗi hậu tố, số tham số = tính tay)
-    # -> lỗi ở đây chỉ mất ≈ 4 phút nạp model, không phải 3 giờ train sai cấu hình.
+    model.config.use_cache = False                  # required when gradient checkpointing is enabled
+    # W10: check LoRA is attached in the right places (nothing in the vision tower, every suffix on all layers, parameter count = hand calculation)
+    # -> an error here only costs ≈ 4 minutes of model loading, not 3 hours of training with a wrong configuration.
     from src.adaptation.lora_targets import audit_lora_modules
     lora_audit = audit_lora_modules(model, cfg)
-    _log(f"   LoRA audit: {lora_audit['n_modules']} lớp {lora_audit['by_tower']} | {lora_audit['by_suffix']} | "
-         f"tham số LoRA {lora_audit['lora_params_counted']:,} (tính tay {lora_audit['lora_params_expected']})")
-    # Đếm tham số: với model 4-bit, p.numel() đếm THIẾU vì 2 giá trị được đóng gói
-    # trong 1 byte. PEFT có hàm riêng xử lý đúng -> ưu tiên dùng, chỉ tự đếm khi không có.
+    _log(f"   LoRA audit: {lora_audit['n_modules']} layers {lora_audit['by_tower']} | {lora_audit['by_suffix']} | "
+         f"LoRA params {lora_audit['lora_params_counted']:,} (hand-computed {lora_audit['lora_params_expected']})")
+    # Parameter count: for a 4-bit model, p.numel() UNDERCOUNTS because 2 values are packed
+    # into 1 byte. PEFT has a dedicated function that handles this correctly -> preferred; we count ourselves only if it is missing.
     if hasattr(model, "get_nb_trainable_parameters"):
         trainable, total = model.get_nb_trainable_parameters()
         count_method = "peft.get_nb_trainable_parameters (4-bit aware)"
@@ -657,23 +657,23 @@ def train(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
         total = sum(p.numel() for p in model.parameters())
         count_method = "p.numel() (CẢNH BÁO: đếm thiếu nếu model 4-bit)"
 
-    # --- Tham số huấn luyện ---
+    # --- Training arguments ---
     compute_dtype = cfg["model"].get("torch_dtype", "float16")
     sched = plan_schedule(len(samples), t["per_device_batch_size"],
                           t["gradient_accumulation_steps"], t["epochs"],
                           t.get("warmup_ratio", 0.0), max_steps)
-    _log(f"   lịch: {sched['total_steps']} step tổng "
-         f"({sched['steps_per_epoch']} step/epoch), warmup {sched['warmup_steps']} step")
+    _log(f"   schedule: {sched['total_steps']} steps in total "
+         f"({sched['steps_per_epoch']} steps/epoch), warmup {sched['warmup_steps']} steps")
 
     ta_kwargs = dict(
         output_dir=os.path.join(out_dir, "checkpoints"),
         per_device_train_batch_size=t["per_device_batch_size"],
         gradient_accumulation_steps=t["gradient_accumulation_steps"],
         learning_rate=t["learning_rate"],
-        warmup_steps=sched["warmup_steps"],          # transformers 5.x bỏ warmup_ratio
+        warmup_steps=sched["warmup_steps"],          # transformers 5.x removed warmup_ratio
         weight_decay=t["weight_decay"],
         logging_steps=t["logging_steps"],
-        # smoke run (max_steps) mặc định KHÔNG lưu, trừ khi truyền --save_steps (để thử resume)
+        # a smoke run (max_steps) does NOT save by default, unless --save_steps is passed (to test resume)
         save_strategy="no" if (max_steps and save_steps is None) else t.get("save_strategy", "steps"),
         save_steps=t.get("save_steps", 200),
         save_total_limit=t.get("save_total_limit", 2),
@@ -683,21 +683,21 @@ def train(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
         fp16=(compute_dtype == "float16"),
         bf16=(compute_dtype == "bfloat16"),
         seed=seed,
-        remove_unused_columns=False,                # mẫu của ta là dict tự định nghĩa
+        remove_unused_columns=False,                # our samples are self-defined dicts
         report_to="none",
         dataloader_num_workers=2,
     )
-    # Lớp phòng vệ: API TrainingArguments đổi theo phiên bản. Bỏ tham số không được
-    # hỗ trợ và BÁO RÕ, thay vì để script chết giữa chừng sau khi đã nạp model 4 phút.
+    # Defensive layer: the TrainingArguments API changes across versions. Drop unsupported arguments
+    # support it and report CLEARLY, instead of letting the script die midway after a 4-minute model load.
     import dataclasses
     supported = {f.name for f in dataclasses.fields(TrainingArguments)}
     unsupported = sorted(set(ta_kwargs) - supported)
     if unsupported:
-        _log(f"   ⚠️ transformers hiện tại không nhận: {unsupported} -> bỏ qua (ghi vào log)")
+        _log(f"   ⚠️ the installed transformers does not accept: {unsupported} -> skipped (recorded in the log)")
     args = TrainingArguments(**{k: v for k, v in ta_kwargs.items() if k in supported})
 
     class EpochAdapterSaver(TrainerCallback):
-        """Lưu adapter (chỉ LoRA, vài chục MB) cuối mỗi epoch -> chọn epoch trên dev."""
+        """Save the adapter (LoRA only, a few tens of MB) at the end of each epoch -> choose the epoch on dev."""
         def on_epoch_end(self, _args, state, _control, model=None, **_kw):
             k = int(round(state.epoch or 0))
             if model is not None and k >= 1:
@@ -706,10 +706,10 @@ def train(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
                 _log(f"   💾 adapter epoch {k} -> {path}")
 
     class DebugCrash(TrainerCallback):
-        """CHỈ để kiểm thử resume: giả lập Colab đứt tại 1 step cố định."""
+        """ONLY for testing resume: simulates a Colab disconnect at a fixed step."""
         def on_step_end(self, _args, state, _control, **_kw):
             if debug_crash_at_step and state.global_step >= debug_crash_at_step:
-                raise RuntimeError(f"[debug] giả lập ngắt tại step {state.global_step}")
+                raise RuntimeError(f"[debug] simulating a disconnect at step {state.global_step}")
 
     callbacks = [EpochAdapterSaver()] + ([DebugCrash()] if debug_crash_at_step else [])
     trainer = Trainer(model=model, args=args, train_dataset=samples,
@@ -721,13 +721,13 @@ def train(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
     elapsed = time.time() - t0
     peak_vram_gb = torch.cuda.max_memory_allocated() / 1024 ** 3
 
-    # --- Lưu adapter (CHỈ LoRA, vài chục MB — không phải toàn bộ model) ---
+    # --- Save the adapter (LoRA ONLY, a few tens of MB — not the whole model) ---
     os.makedirs(adapter_dir, exist_ok=True)
     model.save_pretrained(adapter_dir)
     processor.save_pretrained(adapter_dir)
 
-    # --- Log tái lập ---
-    # Số step chạy TRONG PHIÊN NÀY (khi chạy tiếp, trừ phần đã làm trước checkpoint) -> s/step đúng
+    # --- Reproducibility log ---
+    # Steps run IN THIS SESSION (when resuming, minus the work done before the checkpoint) -> correct s/step
     start_step = int(os.path.basename(resume_from)[len(CKPT_PREFIX):]) if resume_from else 0
     steps = max(int(trainer.state.global_step) - start_step, 0) or int(max_steps or 0)
     meta = {
@@ -796,9 +796,9 @@ def train(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
 
     c = meta["cost"]
     eff_batch = t["per_device_batch_size"] * t["gradient_accumulation_steps"]
-    _log(f"== XONG: {c['steps']} step | {c['sec_per_step']}s/step | "
-         f"{c['sec_per_step'] / max(eff_batch, 1):.2f}s/mẫu | batch hiệu dụng {eff_batch} | "
-         f"grad_ckpt={t['gradient_checkpointing']} | VRAM đỉnh {c['peak_vram_gb']} GB | "
+    _log(f"== DONE: {c['steps']} steps | {c['sec_per_step']}s/step | "
+         f"{c['sec_per_step'] / max(eff_batch, 1):.2f}s/sample | effective batch {eff_batch} | "
+         f"grad_ckpt={t['gradient_checkpointing']} | peak VRAM {c['peak_vram_gb']} GB | "
          f"loss {c['final_loss']}")
     _log(f"   trainable {trainable:,} / {total:,} ({meta['trainable_pct']}%) -> PEFT-only OK")
     _log(f"   adapter -> {adapter_dir}")
@@ -807,10 +807,10 @@ def train(dataset: str, run_name: str, drive_root: str = DEFAULT_DRIVE_ROOT,
 
 
 # --------------------------------------------------------------------------- #
-# 6) Kiểm thử offline — KHÔNG cần torch, GPU hay mạng
+# 6) Offline tests — NO torch, GPU or network needed
 # --------------------------------------------------------------------------- #
 def _selftest() -> None:
-    # (a) che nhãn: prompt bị che, đáp án giữ lại, padding bị che
+    # (a) label masking: prompt masked, answer kept, padding masked
     ids = [[10, 11, 12, 20, 21, 0, 0],
            [10, 11, 12, 13, 30, 31, 32]]
     attn = [[1, 1, 1, 1, 1, 0, 0],
@@ -819,64 +819,64 @@ def _selftest() -> None:
     assert labels[0] == [-100, -100, -100, 20, 21, -100, -100], labels[0]
     assert labels[1] == [-100, -100, -100, -100, 30, 31, 32], labels[1]
 
-    # (b) prompt dài hơn chuỗi -> phải báo lỗi, không im lặng cắt bớt
+    # (b) prompt longer than the sequence -> must raise an error, never truncate silently
     try:
         build_labels([[1, 2]], [5], [[1, 1]])
-        raise AssertionError("không chặn prompt_len quá dài")
+        raise AssertionError("overlong prompt_len not blocked")
     except ValueError:
         pass
 
-    # (c) che sạch cả mẫu (đáp án rỗng) -> phải báo lỗi
+    # (c) a fully masked sample (empty answer) -> must raise an error
     try:
         build_labels([[1, 2, 3]], [3], [[1, 1, 1]])
-        raise AssertionError("không chặn mẫu bị che toàn bộ")
+        raise AssertionError("fully masked sample not blocked")
     except ValueError:
         pass
 
-    # (d) số mẫu lệch nhau -> báo lỗi
+    # (d) sample counts differ -> error
     try:
         build_labels([[1, 2]], [1, 1], [[1, 1]])
-        raise AssertionError("không chặn số mẫu lệch")
+        raise AssertionError("sample-count mismatch not blocked")
     except ValueError:
         pass
 
-    # (d2) quy đổi lịch huấn luyện: tỉ lệ warmup -> số step
+    # (d2) convert the training schedule: warmup ratio -> number of steps
     sc = plan_schedule(n_samples=200, batch_size=2, grad_accum=8, epochs=3,
                        warmup_ratio=0.03)
     assert sc["steps_per_epoch"] == 13, sc          # ceil(200/16)
     assert sc["total_steps"] == 39, sc              # 13 * 3
-    assert sc["warmup_steps"] == 1, sc              # round(0.03*39)=1, sàn tối thiểu 1
+    assert sc["warmup_steps"] == 1, sc              # round(0.03*39)=1, minimum floor 1
     sc = plan_schedule(200, 2, 8, 3, 0.03, max_steps=30)
     assert sc["total_steps"] == 30 and sc["warmup_steps"] == 1, sc
     sc = plan_schedule(100000, 2, 8, 3, 0.03)
-    # round(0.03*18750) = round(562.5) = 562 — Python làm tròn .5 về số CHẴN
+    # round(0.03*18750) = round(562.5) = 562 — Python rounds .5 to the EVEN number
     assert sc["total_steps"] == 18750 and sc["warmup_steps"] == 562, sc
-    assert plan_schedule(200, 2, 8, 3, 0.0)["warmup_steps"] == 0   # tắt warmup
+    assert plan_schedule(200, 2, 8, 3, 0.0)["warmup_steps"] == 0   # warmup disabled
 
-    # (e) văn bản đích luôn có token kết thúc lượt
+    # (e) the target text always ends with the end-of-turn token
     assert build_target_text("  màu   đỏ ") == "màu đỏ" + QWEN_TURN_END
     try:
         build_target_text("   ")
-        raise AssertionError("không chặn đáp án rỗng")
+        raise AssertionError("empty answer not blocked")
     except ValueError:
         pass
 
-    # (f) chọn đáp án + lọc mẫu không train được
+    # (f) choose the answer + drop samples that cannot be trained
     assert pick_answer({"answers": ["hai", "2"]}) == "hai"
     here = os.path.abspath(__file__)
     keep, dropped = filter_trainable([
-        {"question_id": "a", "answers": ["đỏ"], "image_path": here},          # giữ
-        {"question_id": "b", "answers": [" "], "image_path": here},           # đáp án rỗng
-        {"question_id": "c", "answers": ["xanh"], "image_path": "/khong/co"},  # thiếu ảnh
+        {"question_id": "a", "answers": ["đỏ"], "image_path": here},          # keep
+        {"question_id": "b", "answers": [" "], "image_path": here},           # empty answer
+        {"question_id": "c", "answers": ["xanh"], "image_path": "/khong/co"},  # missing image
     ])
     assert [s["question_id"] for s in keep] == ["a"], keep
     assert sorted(dropped) == ["b", "c"], dropped
 
-    # (g) chạy tiếp: chọn checkpoint HOÀN CHỈNH mới nhất, bỏ qua bản ghi dở / tên lạ
+    # (g) resume: choose the latest COMPLETE checkpoint, skip partial records / unknown names
     import tempfile
     with tempfile.TemporaryDirectory() as td:
         ck = os.path.join(td, "checkpoints")
-        assert find_resume_checkpoint(ck) is None                  # chưa có thư mục
+        assert find_resume_checkpoint(ck) is None                  # folder does not exist yet
         for name, complete in [("checkpoint-200", True), ("checkpoint-400", True),
                                ("checkpoint-600", False), ("checkpoint-abc", True), ("runs", True)]:
             os.makedirs(os.path.join(ck, name))
@@ -884,12 +884,12 @@ def _selftest() -> None:
                 open(os.path.join(ck, name, "trainer_state.json"), "w").close()
         assert os.path.basename(find_resume_checkpoint(ck)) == "checkpoint-400"
 
-        # (h) chữ ký run: cùng cấu hình -> khớp; đổi phép tính -> chặn; đổi cách lưu -> vẫn khớp
+        # (h) run signature: same configuration -> match; changed computation -> blocked; changed storage -> still matches
         cfg = {"run": {"name": "a", "seed": 42}, "model": {"max_pixels": 401408},
                "training": {"epochs": 3, "learning_rate": 2e-4, "save_steps": 200}}
         sig = run_signature(cfg, "sha", 100, None, None)
-        assert check_or_write_signature(td, sig) is False          # lần đầu: ghi
-        assert check_or_write_signature(td, sig) is True           # lần sau: khớp
+        assert check_or_write_signature(td, sig) is False          # first time: write
+        assert check_or_write_signature(td, sig) is True           # next time: matches
         cfg2 = copy.deepcopy(cfg); cfg2["run"]["name"] = "b"; cfg2["training"]["save_steps"] = 50
         assert run_signature(cfg2, "sha", 100, None, None)["sha256"] == sig["sha256"]
         for bad in [run_signature({**cfg, "training": {**cfg["training"], "learning_rate": 1e-4}},
@@ -898,21 +898,21 @@ def _selftest() -> None:
                     run_signature(cfg, "sha", 100, None, 30)]:
             try:
                 check_or_write_signature(td, bad)
-                raise AssertionError("không chặn chạy tiếp với cấu hình/dữ liệu khác")
+                raise AssertionError("continuing with a different configuration/data not blocked")
             except ValueError:
                 pass
 
-    # loại quá 1% mẫu -> dừng (W07: thư mục ảnh chép dở từng làm loại 100% mẫu)
+    # more than 1% of samples dropped -> stop (W07: a half-copied image folder once dropped 100% of samples)
     check_drop_ratio(10799, 0); check_drop_ratio(10799, 100)
     for bad in [(10000, 799), (0, 10799)]:
         try:
             check_drop_ratio(*bad)
-            raise AssertionError(f"không chặn {bad}")
+            raise AssertionError(f"{bad} not blocked")
         except ValueError:
             pass
     _log("drop guard OK")
 
-    # --epochs ghi đè lịch: B2 sơ bộ 1 epoch ViVQA = ceil(10.799 / 16) = 675 step; có trong chữ ký
+    # --epochs overrides the schedule: preliminary B2, 1 epoch ViVQA = ceil(10,799 / 16) = 675 steps; part of the signature
     cfg1 = load_config(os.path.join(REPO_ROOT, "configs/qwen_lora.yaml"), epochs=1)
     assert cfg1["training"]["epochs"] == 1.0
     assert plan_schedule(10799, 2, 8, 1, 0.03)["total_steps"] == 675, plan_schedule(10799, 2, 8, 1, 0.03)
@@ -920,7 +920,7 @@ def _selftest() -> None:
     assert run_signature(cfg1, "sha", 10799, None, None)["sha256"] != run_signature(cfg3, "sha", 10799, None, None)["sha256"]
     _log("epochs override OK")
 
-    # W09 --seed: ghi đè run.seed; seed khác -> chữ ký khác; không truyền -> chữ ký cũ giữ nguyên
+    # W09 --seed: overrides run.seed; a different seed -> a different signature; not passed -> old signature unchanged
     cfg_s42 = load_config(os.path.join(REPO_ROOT, "configs/qwen_lora.yaml"), epochs=1)
     cfg_s43 = load_config(os.path.join(REPO_ROOT, "configs/qwen_lora.yaml"), epochs=1, seed=43)
     assert cfg_s42["run"]["seed"] == 42 and cfg_s43["run"]["seed"] == 43
@@ -930,8 +930,8 @@ def _selftest() -> None:
                          "sha", 8000, None, None)["sha256"] == run_signature(cfg_s42, "sha", 8000, None, None)["sha256"]
     _log("seed override OK")
 
-    # W10 --lora_r / --lora_alpha / --lora_targets: không truyền -> chữ ký cũ giữ nguyên;
-    # đổi r -> alpha = 2r; preset all_linear_llm -> regex; preset attn r16 == cấu hình cũ (cùng phép tính)
+    # W10 --lora_r / --lora_alpha / --lora_targets: not passed -> old signature unchanged;
+    # change r -> alpha = 2r; preset all_linear_llm -> regex; preset attn r16 == old configuration (same computation)
     from src.adaptation.lora_targets import ALL_LINEAR_LLM_REGEX
     cp = os.path.join(REPO_ROOT, "configs/qwen_lora.yaml")
     sig = lambda c: run_signature(c, "sha", 8000, None, None)["sha256"]
@@ -947,10 +947,10 @@ def _selftest() -> None:
     assert load_config(cp)["lora"]["target_modules"] == ["q_proj", "k_proj", "v_proj", "o_proj"]
     _log("lora override OK")
 
-    # loss sau resume: transformers chia tổng loss 7 step cho global_step 12 -> phải hiệu chỉnh
+    # loss after resume: transformers divides the total loss of 7 steps by global_step 12 -> must be corrected
     sl = session_losses(0.8226, 12, 7, [{"loss": 1.6}, {"loss": "1.451"}, {"train_loss": 0.8}])
     assert abs(sl["final_loss"] - 1.4102) < 1e-3 and sl["last_logged_loss"] == 1.451, sl
-    assert session_losses(1.2, 30, 30, [])["final_loss"] == 1.2   # không resume -> giữ nguyên
+    assert session_losses(1.2, 30, 30, [])["final_loss"] == 1.2   # no resume -> keep unchanged
     _log("session_losses OK")
 
     _selftest_ocr()
@@ -960,7 +960,7 @@ def _selftest() -> None:
 
 
 def _selftest_ocr() -> None:
-    """W08: B3 (OCR) và B2-sub (không OCR) khác chữ ký; prompt train == prompt eval; dùng sai -> lỗi."""
+    """W08: B3 (OCR) and B2-sub (no OCR) have different signatures; train prompt == eval prompt; misuse -> error."""
     import tempfile
     from src.data.ocr import MockOCREngine, build_ocr_cache, images_of
     from src.data.vivqa_dataset import load_vivqa
@@ -989,7 +989,7 @@ def _selftest_ocr() -> None:
         st = attach_ocr_for_training(cfg_ocr, s_ocr, td, "vitextvqa_official", "mock", None, None, None, None)
         assert st["n_samples"] == 3 and cfg_ocr["prompting"]["ocr"]["template"] == "v1"
         assert run_signature(cfg_ocr, "sha", 3, None, None)["sha256"] != sig_plain
-        # prompt lúc train (collate) == prompt lúc eval (run_evaluation) cho cùng mẫu
+        # training prompt (collate) == eval prompt (run_evaluation) for the same sample
         p_train = prompt_for_sample(s_ocr[0], cfg_ocr["prompting"])
         assert p_train.startswith("Văn bản đọc được trong ảnh: MOCK 0.jpg") and p_train.endswith("Câu hỏi: hỏi 0?")
         seen = []
@@ -1001,15 +1001,15 @@ def _selftest_ocr() -> None:
             try:
                 attach_ocr_for_training(load_config(cfg_path, mode=bad["mode"]), load_vivqa(data, image_dir=img),
                                         td, "vitextvqa_official", bad["backend"], None, None, None, None)
-                raise AssertionError(f"không chặn {bad}")
+                raise AssertionError(f"{bad} not blocked")
             except ValueError:
                 pass
     _log("ocr (train) OK")
 
 
 def _selftest_mix() -> None:
-    """W11: run trộn — mỗi phần nhận ĐÚNG OCR như khi train riêng; ảnh không chữ -> prompt = zero-shot;
-    thiết lập OCR lệch giữa các dataset -> dừng; xáo lẫn tái lập được; chữ ký khác run đơn."""
+    """W11: mixed run — each part receives EXACTLY the OCR it gets when trained alone; image without text -> prompt = zero-shot;
+    OCR settings differing across datasets -> stop; reproducible interleaving; signature differs from single runs."""
     import tempfile
     from src.data.ocr import MockOCREngine, build_ocr_cache, images_of, load_ocr_cache, save_ocr_cache
     from src.data.vivqa_dataset import load_vivqa
@@ -1021,17 +1021,17 @@ def _selftest_mix() -> None:
                 ["vivqa", "vitextvqa_official=b.json"], ["vivqa=", "vitextvqa_official=b.json"]):
         try:
             parse_mix(bad)
-            raise AssertionError(f"không chặn --mix {bad}")
+            raise AssertionError(f"--mix {bad} not blocked")
         except ValueError:
             pass
 
-    # (b) xáo: tái lập được, trộn đều, không mất/thừa mẫu
+    # (b) shuffle: reproducible, well mixed, no sample lost or duplicated
     a = [{"question_id": f"a{i}", "source_dataset": "A"} for i in range(100)]
     b = [{"question_id": f"b{i}", "source_dataset": "B"} for i in range(100)]
     s1, s2 = shuffle_mixed(a + b, 42), shuffle_mixed(a + b, 42)
     assert [x["question_id"] for x in s1] == [x["question_id"] for x in s2]
     assert sorted(x["question_id"] for x in s1) == sorted(x["question_id"] for x in a + b)
-    assert 20 <= sum(x["source_dataset"] == "A" for x in s1[:64]) <= 44, "64 mẫu đầu không trộn đều"
+    assert 20 <= sum(x["source_dataset"] == "A" for x in s1[:64]) <= 44, "the first 64 samples are not evenly mixed"
     assert [x["question_id"] for x in shuffle_mixed(a + b, 43)] != [x["question_id"] for x in s1]
 
     with tempfile.TemporaryDirectory() as td:
@@ -1048,7 +1048,7 @@ def _selftest_mix() -> None:
             _write_json(files[ds], recs)
             cache_path = os.path.join(td, "data", ds, "ocr", "mock.json")
             build_ocr_cache(images_of([files[ds]], img[ds]), MockOCREngine(), cache_path)
-            if ds == "vivqa":               # ảnh vivqa_0 KHÔNG có chữ (như ảnh COCO thường)
+            if ds == "vivqa":               # image vivqa_0 has NO text (like a normal COCO image)
                 c = load_ocr_cache(cache_path)
                 c["images"]["vivqa_0.jpg"]["lines"] = []
                 save_ocr_cache(c, cache_path)
@@ -1063,7 +1063,7 @@ def _selftest_mix() -> None:
         o = cfg_mix["prompting"]["ocr"]
         assert set(o["subset_sha256_by_dataset"]) == {"vivqa", "vitextvqa_official"} and o["template"] == "v1"
 
-        # (c) phần ViTextVQA nhận ĐÚNG OCR như run đơn (B3) -> cùng dấu vân tay; dữ liệu đơn khác chữ ký
+        # (c) the ViTextVQA part gets EXACTLY the same OCR as the single run (B3) -> same fingerprint; single-dataset data has a different signature
         for ds in ("vivqa", "vitextvqa_official"):
             cfg_one = load_config(cp, epochs=1, mode="ocr")
             st = attach_ocr_for_training(cfg_one, load_vivqa(files[ds], image_dir=img[ds]), td, ds,
@@ -1075,12 +1075,12 @@ def _selftest_mix() -> None:
         assert r["data_sha"] == mixed_data_sha([("vivqa", _sha256(files["vivqa"])),
                                                 ("vitextvqa_official", _sha256(files["vitextvqa_official"]))])
 
-        # (d) luật S2: ảnh không chữ -> prompt TRÙNG zero-shot (= đầu vào của C1); ảnh có chữ -> thêm dòng OCR
+        # (d) rule S2: image without text -> prompt IDENTICAL to zero-shot (= the input of C1); image with text -> add the OCR line
         by_id = {s["question_id"]: s for s in r["samples"]}
         assert prompt_for_sample(by_id["vivqa_0"], cfg_mix["prompting"]) == build_prompt("vivqa hỏi 0?", mode="zero_shot")
         assert prompt_for_sample(by_id["vivqa_1"], cfg_mix["prompting"]).startswith("Văn bản đọc được trong ảnh: MOCK vivqa_1.jpg")
 
-        # (e) chạy lại cùng lệnh -> cùng chữ ký (resume được); OCR lệch giữa 2 dataset -> dừng
+        # (e) re-running the same command -> same signature (resumable); OCR differs between the 2 datasets -> stop
         cfg_again = load_config(cp, epochs=1, mode="ocr")
         r2 = prepare_mixed(cfg_again, mix, td, None, "mock", None, None, None, image_dirs=img)
         assert run_signature(cfg_again, r2["data_sha"], 7, None, None)["sha256"] == \
@@ -1090,7 +1090,7 @@ def _selftest_mix() -> None:
         save_ocr_cache(c, os.path.join(td, "data", "vivqa", "ocr", "mock.json"))
         try:
             prepare_mixed(load_config(cp, epochs=1, mode="ocr"), mix, td, None, "mock", None, None, None, image_dirs=img)
-            raise AssertionError("không chặn engine OCR lệch giữa 2 dataset")
+            raise AssertionError("OCR engine mismatch between the 2 datasets not blocked")
         except ValueError:
             pass
     _log("mix (W11) OK")
@@ -1099,44 +1099,44 @@ def _selftest_mix() -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description="Train LoRA/QLoRA cho Qwen2.5-VL (PEFT-only).")
     ap.add_argument("--dataset", choices=list(DATASETS))
-    ap.add_argument("--run_name", help="Tên thư mục kết quả, vd W06_smoke_qlora_qwen25vl_vivqa_mp512_seed42")
+    ap.add_argument("--run_name", help="Output folder name, e.g. W06_smoke_qlora_qwen25vl_vivqa_mp512_seed42")
     ap.add_argument("--drive_root", default=DEFAULT_DRIVE_ROOT)
-    ap.add_argument("--data_file", default=None, help="Ghi đè file train mặc định")
-    ap.add_argument("--out_root", default=None, help="Mặc định <drive_root>/experiments")
-    ap.add_argument("--adapter_root", default=None, help="Mặc định <drive_root>/adapters")
+    ap.add_argument("--data_file", default=None, help="Override the default train file")
+    ap.add_argument("--out_root", default=None, help="Default <drive_root>/experiments")
+    ap.add_argument("--adapter_root", default=None, help="Default <drive_root>/adapters")
     ap.add_argument("--config", default=os.path.join(REPO_ROOT, "configs/qwen_lora.yaml"))
-    ap.add_argument("--limit", type=int, default=None, help="Chỉ lấy N mẫu đầu (smoke run)")
-    ap.add_argument("--max_steps", type=int, default=None, help="Dừng sau N step (smoke run)")
-    ap.add_argument("--max_pixels", type=int, default=None, help="Ghi đè model.max_pixels")
+    ap.add_argument("--limit", type=int, default=None, help="Take only the first N samples (smoke run)")
+    ap.add_argument("--max_steps", type=int, default=None, help="Stop after N steps (smoke run)")
+    ap.add_argument("--max_pixels", type=int, default=None, help="Override model.max_pixels")
     ap.add_argument("--dtype", default=None, choices=["float16", "bfloat16", "float32"])
-    ap.add_argument("--mode", default=None, help="Ghi đè prompting.mode")
-    ap.add_argument("--batch_size", type=int, default=None, help="Ghi đè training.per_device_batch_size")
-    ap.add_argument("--grad_accum", type=int, default=None, help="Ghi đè training.gradient_accumulation_steps")
+    ap.add_argument("--mode", default=None, help="Override prompting.mode")
+    ap.add_argument("--batch_size", type=int, default=None, help="Override training.per_device_batch_size")
+    ap.add_argument("--grad_accum", type=int, default=None, help="Override training.gradient_accumulation_steps")
     ap.add_argument("--grad_checkpointing", default=None, choices=["on", "off"],
-                    help="Bật/tắt gradient checkpointing (tắt = nhanh hơn, tốn VRAM hơn)")
+                    help="Enable/disable gradient checkpointing (off = faster, more VRAM)")
     ap.add_argument("--save_steps", type=int, default=None,
-                    help="Ghi đè training.save_steps; với smoke run (--max_steps) thì BẬT lưu checkpoint")
+                    help="Override training.save_steps; for a smoke run (--max_steps) this ENABLES checkpoint saving")
     ap.add_argument("--debug_crash_at_step", type=int, default=None,
-                    help="CHỈ để kiểm thử resume: giả lập Colab đứt tại step N")
+                    help="ONLY for testing resume: simulate a Colab disconnect at step N")
     ap.add_argument("--epochs", type=float, default=None,
-                    help="Ghi đè training.epochs (vd 1 cho B2 sơ bộ); đổi cả lịch learning rate")
+                    help="Override training.epochs (e.g. 1 for a preliminary B2); also changes the learning-rate schedule")
     ap.add_argument("--seed", type=int, default=None,
-                    help="Ghi đè run.seed (mặc định theo config = 42); W09 đo độ ổn định theo seed")
-    ap.add_argument("--ocr_backend", default=None, help="Backend OCR cache (paddleocr | paddledet_vietocr); cần --mode ocr")
-    ap.add_argument("--ocr_cache", default=None, help="Ghi đè đường dẫn OCR cache")
-    ap.add_argument("--ocr_template", default=None, help="Mẫu dòng OCR (v1 | v2); mặc định v1")
-    ap.add_argument("--ocr_max_chars", type=int, default=None, help="Cắt văn bản OCR quá N ký tự; mặc định 600")
-    ap.add_argument("--ocr_min_conf", type=float, default=None, help="Bỏ dòng OCR có độ tin cậy < ngưỡng; mặc định 0")
+                    help="Override run.seed (config default = 42); W09 measures stability across seeds")
+    ap.add_argument("--ocr_backend", default=None, help="OCR cache backend (paddleocr | paddledet_vietocr); requires --mode ocr")
+    ap.add_argument("--ocr_cache", default=None, help="Override the OCR cache path")
+    ap.add_argument("--ocr_template", default=None, help="OCR line template (v1 | v2); default v1")
+    ap.add_argument("--ocr_max_chars", type=int, default=None, help="Truncate OCR text beyond N characters; default 600")
+    ap.add_argument("--ocr_min_conf", type=float, default=None, help="Drop OCR lines with confidence < threshold; default 0")
     ap.add_argument("--lora_r", type=int, default=None,
-                    help="W10 ablation H4: ghi đè lora.r; không truyền --lora_alpha thì alpha = 2·r")
-    ap.add_argument("--lora_alpha", type=int, default=None, help="Ghi đè lora.lora_alpha")
+                    help="W10 ablation H4: override lora.r; if --lora_alpha is not given then alpha = 2·r")
+    ap.add_argument("--lora_alpha", type=int, default=None, help="Override lora.lora_alpha")
     ap.add_argument("--lora_targets", default=None, choices=["attn", "all_linear_llm"],
-                    help="W10 ablation H3: attn = q,k,v,o (mặc định cũ); all_linear_llm = thêm gate,up,down "
-                         "CHỈ ở LLM (regex, không lọt vision)")
+                    help="W10 ablation H3: attn = q,k,v,o (old default); all_linear_llm = adds gate,up,down "
+                         "ONLY in the LLM (regex, nothing leaks into vision)")
     ap.add_argument("--mix", action="append", default=None, metavar="DATASET=FILE",
-                    help="W11 adapter dùng chung: lặp lại cho từng dataset, vd --mix vivqa=data/vivqa/train.json "
+                    help="W11 shared adapter: repeat once per dataset, e.g. --mix vivqa=data/vivqa/train.json "
                          "--mix vitextvqa_official=data/vitextvqa_official/train_subset8000_byimage_seed42.json "
-                         "(FILE tương đối so với --drive_root). Thay cho --dataset/--data_file")
+                         "(FILE relative to --drive_root). Replaces --dataset/--data_file")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
 
@@ -1145,9 +1145,9 @@ def main() -> None:
         return
     mix = parse_mix(a.mix) if a.mix else None
     if not a.run_name or not (a.dataset or mix):
-        ap.error("cần --run_name và (--dataset hoặc --mix) (trừ khi --selftest)")
+        ap.error("--run_name and (--dataset or --mix) are required (unless --selftest)")
     if mix and (a.dataset or a.data_file):
-        ap.error("--mix không dùng cùng --dataset / --data_file")
+        ap.error("--mix cannot be combined with --dataset / --data_file")
     train(a.dataset, a.run_name, mix=mix, drive_root=a.drive_root, data_file=a.data_file,
           out_root=a.out_root, adapter_root=a.adapter_root, config=a.config,
           limit=a.limit, max_steps=a.max_steps, max_pixels=a.max_pixels,
