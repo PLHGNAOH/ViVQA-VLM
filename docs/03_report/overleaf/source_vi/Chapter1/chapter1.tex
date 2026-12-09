@@ -27,14 +27,13 @@
 \nomenclature[z-POPE]{POPE}{Polling-based Object Probing Evaluation: đo hallucination bằng câu hỏi có/không}
 \nomenclature[z-SOTA]{SOTA}{State of the art: kết quả tốt nhất đã công bố}
 
-Chương này giới thiệu đề tài theo thứ tự từ vấn đề đến giải pháp.
-Mục~\ref{sec:intro-overview} nêu thông tin chung và hình dung tổng quát về hệ
-thống. Mục~\ref{sec:intro-background} trình bày bối cảnh: hỏi đáp trên ảnh, nhu
-cầu đọc chữ tiếng Việt trong ảnh, những khó khăn riêng của tiếng Việt và ràng buộc
-tài nguyên. Mục~\ref{sec:intro-problem} phát biểu bài toán và tách nó thành các
-bài toán con. Các mục~\ref{sec:intro-gaps} đến~\ref{sec:intro-significance} nêu
-khoảng trống nghiên cứu, mục tiêu, câu hỏi nghiên cứu, giả thuyết, đóng góp và ý
-nghĩa của đề tài. Mục~\ref{sec:intro-scope} xác định phạm vi và giới hạn. Mục~\ref{sec:intro-outline} trình bày cấu trúc khóa luận và sự tương ứng giữa các chương với các báo cáo trong hướng dẫn khóa luận AIP491.
+Chương này nêu bài toán và lý do bài toán đáng được giải. Trước hết, nhóm mô tả đề tài và
+hệ thống mà đề tài tạo ra (Mục~\ref{sec:intro-overview}), rồi giải thích vì sao việc đọc chữ
+tiếng Việt trong ảnh vẫn còn khó với các mô hình hiện nay, nhất là khi tài nguyên tính toán
+hạn chế (Mục~\ref{sec:intro-background}). Phần còn lại của chương phát biểu bài toán, khoảng
+trống nghiên cứu, mục tiêu, các câu hỏi nghiên cứu và giả thuyết mà các chương sau kiểm
+chứng, cùng phạm vi của các kết luận; Mục~\ref{sec:intro-outline} đối chiếu các chương với
+các báo cáo trong hướng dẫn AIP491.
 
 %********************************** Mục 1.1 ************************************
 \section{Tổng quan}
@@ -51,8 +50,8 @@ nghĩa của đề tài. Mục~\ref{sec:intro-scope} xác định phạm vi và 
   \item \textbf{Mã đề tài:} FA26AI29. \textbf{Mã nhóm:} GFA26AI35.
   \item \textbf{Học phần:} AIP491, khóa luận tốt nghiệp ngành Trí tuệ nhân tạo,
   Trường Đại học FPT.
-  \item \textbf{Thời gian thực hiện:} 15 tuần, từ ngày 07/09/2026 đến tháng
-  12/2026.
+  \item \textbf{Thời gian thực hiện:} 15 tuần, từ ngày 07/09/2026 đến ngày bảo vệ
+  19/12/2026.
   \item \textbf{Thành viên:}
   \begin{itemize}
     \item Phạm Lê Huy Hoàng (SE182670), trưởng nhóm, phụ trách PEFT / Training;
@@ -630,8 +629,9 @@ Các nội dung sau nằm ngoài phạm vi của khóa luận:
 
 \paragraph{Giả định.} Nhóm đặt ra ba giả định. Thứ nhất, split chính thức của hai
 bộ dữ liệu đại diện cho phân bố câu hỏi thực tế của từng bộ. Thứ hai, đáp án gold
-đúng ở đa số câu; tỉ lệ gold sai được đo và báo cáo riêng ở
-Chương~\ref{chap:results}. Thứ ba, GPU L4 trên Colab cho kết quả ổn định giữa các
+đúng ở đa số câu; tỉ lệ gold sai được đo ở
+Mục~\ref{sec:met-quality} và phân tích lại trong đợt duyệt lỗi thủ công ở
+Mục~\ref{sec:dis-audit}. Thứ ba, GPU L4 trên Colab cho kết quả ổn định giữa các
 phiên khi cố định seed và cấu hình.
 
 %********************************** Mục 1.10 ***********************************

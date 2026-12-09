@@ -44,7 +44,7 @@ Accelerate 1.15.0, qwen-vl-utils 0.0.14 và Gradio 6.31.0. Hai lưu ý khi cài 
   của PyTorch làm \texttt{import torch} hỏng. Các notebook có sẵn quy trình bốn
   bước: ghi lại các gói \texttt{nvidia-*} của PyTorch, cài Paddle, cài lại NCCL
   của PyTorch, rồi kiểm cả hai trong tiến trình riêng.
-  \item \textbf{VietOCR} cài bằng \texttt{pip install --no-deps vietocr==0.3.13},
+  \item \textbf{VietOCR} cài bằng \texttt{pip install -{}-no-deps vietocr==0.3.13},
   vì bản trên PyPI khóa phiên bản Pillow cũ.
 \end{itemize}
 
@@ -74,7 +74,7 @@ lần chạy trong \path{configs/official_models.json}.
 
 Bảng~\ref{tab:repro-models} liệt kê các mô hình chính thức, notebook tái lập và mã
 băm adapter (12 ký tự đầu của SHA-256 file trọng số). Bảng gốc được sinh tự động từ
-thư mục \path{experiments/} bằng \texttt{python -m src.eval.repro\_manifest --build},
+thư mục \path{experiments/} bằng \texttt{python -m src.eval.repro\_manifest -{}-build},
 không gõ tay.
 
 \begin{table}[htbp]
@@ -115,8 +115,8 @@ python -m src.eval.run_baseline --dataset vitextvqa_official \
 \end{verbatim}
 \end{small}
 
-Bỏ các tham số OCR (\texttt{--mode ocr} và \texttt{--ocr\_*}) thì thành B2 hoặc C3;
-bỏ \texttt{--adapter} thì thành B1. Cấu hình chung (bf16, 4-bit NF4, tối đa 401.408
+Bỏ các tham số OCR (\texttt{-{}-mode ocr} và \texttt{-{}-ocr\_*}) thì thành B2 hoặc C3;
+bỏ \texttt{-{}-adapter} thì thành B1. Cấu hình chung (bf16, 4-bit NF4, tối đa 401.408
 điểm ảnh, greedy, tối đa 32 token sinh, seed 42, LoRA $r = 16$ trên q, k, v, o) nằm
 trong \path{configs/qwen_lora.yaml}. File \path{run_signature.json} ngăn việc chạy
 tiếp một lần chạy dở bằng cấu hình khác.
@@ -140,8 +140,8 @@ python -m src.prototype.infer --official sh \
 \end{verbatim}
 \end{small}
 
-Tham số \texttt{--official sh} tự lấy adapter SH và kiểm mã băm; thêm
-\texttt{--mock} để thử mà không cần GPU.
+Tham số \texttt{-{}-official sh} tự lấy adapter SH và kiểm mã băm; thêm
+\texttt{-{}-mock} để thử mà không cần GPU.
 
 \section{Độ tất định và giới hạn đã biết}
 

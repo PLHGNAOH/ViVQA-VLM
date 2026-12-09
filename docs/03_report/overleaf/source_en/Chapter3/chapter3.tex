@@ -15,12 +15,11 @@
 \nomenclature[z-OCR-VQA]{Scene-text VQA}{VQA in which the answer must be read from the text in the image}
 \nomenclature[z-Q-Former]{Q-Former}{Querying Transformer: the image--language connector of BLIP-2}
 
-This chapter reviews the five groups of work the thesis builds on: VQA and scene-text
-VQA (Section~\ref{sec:rel-vqa}), vision-language models (Section~\ref{sec:rel-vlm}),
-parameter-efficient fine-tuning methods (Section~\ref{sec:rel-peft}), Vietnamese VQA
-research (Section~\ref{sec:rel-vivqa}) and hallucination measurement
-(Section~\ref{sec:rel-halluc}). Section~\ref{sec:rel-summary} summarises the gaps
-G1--G4 stated in Chapter~\ref{chap:intro} and shows which gaps the thesis addresses.
+Five lines of earlier work shape this thesis: VQA and scene-text VQA, vision-language models,
+parameter-efficient fine-tuning, Vietnamese VQA and the measurement of hallucination
+(Sections~\ref{sec:rel-vqa}--\ref{sec:rel-halluc}). For each, we focus on what it leaves open
+for Vietnamese. Section~\ref{sec:rel-summary} collects these points into the gaps G1--G4 of
+Chapter~\ref{chap:intro} and marks the ones this thesis addresses.
 
 %********************************** Section 3.1 ********************************
 \section{Visual question answering and scene-text VQA}
@@ -71,7 +70,9 @@ the image into a sequence of vectors, a connector maps these vectors into the sp
 the language model, and a large language model (LLM) reads the image tokens together
 with the question to generate the answer. VLMs differ in the connector, in how they
 handle image resolution and in their training data. Table~\ref{tab:rel-vlm} compares
-the four VLMs that the project proposal allows as baselines.
+the four VLMs named in the project proposal. Three of them (BLIP-2, Florence-2 and
+Qwen2.5-VL) may be chosen as the single baseline (Section~\ref{sec:met-baseline}); LLaVA
+is included as a reference architecture.
 
 \paragraph{BLIP-2.} Li et al.~\cite{li2023blip2} keep both the image encoder and the
 LLM frozen and train only a small module in between, the Q-Former. The Q-Former uses a
@@ -247,7 +248,7 @@ ViTextBLIP-2~\cite{nguyen2024vitextvqa}, 2026 & SwinTextSpotter reads the text, 
 
 These studies follow a clear path: from hand-crafted features with attention (2021), to
 pre-trained encoders and multimodal fusion modules (2022--2024), to a generative model
-based on BLIP-2 for data with text (2025). Two problems recur. First, most works on
+based on BLIP-2 for data with text (2026). Two problems recur. First, most works on
 ViVQA treat VQA as classification over a fixed answer set, so they cannot produce
 answers unseen during training, which is mandatory for questions that require reading.
 Second, reading Vietnamese text with diacritics in images remains a weak point:

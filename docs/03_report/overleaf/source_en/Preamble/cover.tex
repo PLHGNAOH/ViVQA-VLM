@@ -15,7 +15,8 @@
   }%
 }
 
-% Frame centred on the page; content is shifted 3.5 mm left (adjustwidth) to match
+% Frame centred on the page; content is shifted 2.5 mm left (adjustwidth) so that its centre
+% coincides with the centre of the frame (measured on the rendered page)
 \newcommand{\coverframe}{%
   \begin{tikzpicture}[remember picture, overlay]
     \coordinate (SW) at ([xshift=18mm, yshift=16mm]current page.south west);
@@ -40,7 +41,7 @@
   \thispagestyle{empty}%
   \coverframe
   \begin{singlespace}
-  \begin{adjustwidth}{-7mm}{0mm}
+  \begin{adjustwidth}{-5mm}{0mm}
   \begin{center}
     \vspace*{-14mm}
     {\large\bfseries FPT UNIVERSITY\par}
@@ -79,5 +80,23 @@
   \end{adjustwidth}
   \end{singlespace}
   \clearpage
+}
+\makeatother
+
+% Declaration signature: names and student IDs in two aligned columns
+% (the class default right-aligns "Name -- ID" lines, so the dashes do not line up)
+\makeatletter
+\renewcommand{\enddeclaration}{%
+  \par\vspace{\baselineskip}%
+  \begin{flushright}
+  \begin{tabular}{@{}l@{\hspace{5mm}}l@{}}
+    Pham Le Huy Hoang & SE182670 \\
+    Ho Dac Toan & SE183249 \\
+    Tran Quoc Huan & SE193642 \\
+    Van Quang Truong & SE182458 \\[4pt]
+    \multicolumn{2}{@{}r@{}}{\@degreedate}
+  \end{tabular}
+  \end{flushright}
+  \vfill
 }
 \makeatother

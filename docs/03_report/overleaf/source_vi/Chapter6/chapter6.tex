@@ -12,15 +12,13 @@
     \graphicspath{{Chapter6/Figs/Vector/}{Chapter6/Figs/}}
 \fi
 
-Chương này báo cáo kết quả theo thứ tự của các câu hỏi nghiên cứu.
-Mục~\ref{sec:res-repro} trình bày việc tái lập baseline và kết quả zero-shot
-(RQ1). Mục~\ref{sec:res-qlora} báo cáo QLoRA (RQ2), mục~\ref{sec:res-ocr} báo cáo
-phương pháp đề xuất QLoRA nhận biết OCR (RQ3). Mục~\ref{sec:res-ablation} trình
-bày các ablation, mục~\ref{sec:res-qtype} kết quả theo loại câu hỏi,
-mục~\ref{sec:res-cost} chi phí tính toán, và mục~\ref{sec:res-exif} một phân tích độ
-nhạy; việc kiểm chứng prototype được trình bày cùng hệ thống ở Chương~\ref{chap:system}. Mục~\ref{sec:res-hyp} tổng
-hợp kết luận cho từng giả thuyết. Kết quả về hallucination (RQ4) và phân tích lỗi
-nằm ở Chương~\ref{chap:discussion}.
+Kết quả được trình bày theo thứ tự các câu hỏi nghiên cứu. Chương mở đầu bằng baseline đã
+tái lập và hành vi zero-shot của nó (RQ1, Mục~\ref{sec:res-repro}), sau đó đo phần QLoRA
+đóng góp (RQ2, Mục~\ref{sec:res-qlora}) và phần QLoRA nhận biết OCR đóng góp thêm (RQ3,
+Mục~\ref{sec:res-ocr}). Tiếp theo là các ablation, kết quả theo loại câu hỏi, chi phí tính
+toán và một phân tích độ nhạy với cờ xoay EXIF; Mục~\ref{sec:res-hyp} đưa ra kết luận cho
+từng giả thuyết. Hallucination (RQ4) và phân tích lỗi được để lại cho
+Chương~\ref{chap:discussion}; việc kiểm chứng prototype nằm ở Chương~\ref{chap:system}.
 
 Trừ khi ghi khác, mọi số liệu được đo trên toàn bộ tập test (ViVQA 3.001 câu,
 ViTextVQA 10.028 câu), một GPU NVIDIA L4, bf16, mô hình nền 4-bit NF4, seed 42.
@@ -63,8 +61,8 @@ huấn luyện của các mô hình chính thức (tối đa 8,38~GB) nằm ở 
 
 \subsection{Zero-shot trên dữ liệu tiếng Việt (B1)}
 
-Bảng~\ref{tab:res-b1} trình bày kết quả zero-shot. Mô hình nền đạt EM 22,09 trên
-ViVQA và 29,12 trên ViTextVQA. Riêng trên ViTextVQA, B1 đã cao hơn kết quả công
+Khi chưa thích nghi, mô hình nền đạt EM 22,09 trên ViVQA và 29,12 trên ViTextVQA
+(Bảng~\ref{tab:res-b1}). Riêng trên ViTextVQA, B1 đã cao hơn kết quả công
 bố tốt nhất trước đây (ViTextBLIP-2, EM 25,48~\cite{nguyen2024vitextvqa}), cho
 thấy mô hình nền hiện đại đã đọc chữ tốt hơn các hệ thống trước.
 
@@ -138,9 +136,9 @@ QLoRA nhận biết OCR, adapter dùng chung cho hai tập (SH) & 49,50 & 71,12 
 \section{QLoRA}
 \label{sec:res-qlora}
 
-Bảng~\ref{tab:res-qlora} so sánh zero-shot với QLoRA. Chỉ với 0,196\% tham số
-được huấn luyện, QLoRA tăng EM thêm 21,1 điểm trên ViTextVQA (29,12 lên 50,26) và
-51,7 điểm trên ViVQA sau một epoch (22,09 lên 73,78). Trên ViTextVQA, 2.543 câu
+Chỉ với 0,196\% tham số được huấn luyện, QLoRA tăng EM thêm 21,1 điểm trên ViTextVQA
+(29,12 lên 50,26) và 51,7 điểm trên ViVQA sau một epoch (22,09 lên 73,78;
+Bảng~\ref{tab:res-qlora}). Trên ViTextVQA, 2.543 câu
 chỉ B2 trả lời đúng so với 423 câu chỉ B1 trả lời đúng; kiểm định McNemar cho $p$
 gần bằng 0 trên cả hai bộ dữ liệu.
 
@@ -186,7 +184,7 @@ hỏi--đáp chưa có trong train, 1.118 câu) C3 đạt 71,74. Phần thổi p
 \section{QLoRA nhận biết OCR}
 \label{sec:res-ocr}
 
-Bảng~\ref{tab:res-ocr} là kết quả chính của khóa luận trên ViTextVQA. Phương pháp
+Kết quả chính của khóa luận nằm ở Bảng~\ref{tab:res-ocr}: trên ViTextVQA, phương pháp
 đề xuất B3-full đạt EM 53,35, ANLS 73,89 và F1 73,73. Hình~\ref{fig:res-main} tóm tắt
 EM của các mô hình chính trên cả hai bộ dữ liệu.
 
@@ -255,9 +253,9 @@ train8k, trừ khi ghi khác.
 \subsection{Chỉ thêm OCR khi suy luận}
 \label{sec:res-promptonly}
 
-Bảng~\ref{tab:res-promptonly} cho thấy đưa dòng OCR vào prompt của một mô hình
-chưa từng được huấn luyện cùng OCR không cải thiện có ý nghĩa, dù đó là mô hình
-zero-shot hay mô hình đã QLoRA.
+Đưa dòng OCR vào prompt của một mô hình chưa từng được huấn luyện cùng OCR không cải
+thiện có ý nghĩa, dù đó là mô hình zero-shot hay mô hình đã QLoRA
+(Bảng~\ref{tab:res-promptonly}).
 
 \begin{table}[htbp]
 \caption{Thêm dòng OCR chỉ lúc suy luận (test2000)}
@@ -313,9 +311,8 @@ mức B2-sub. Prototype vì vậy luôn chạy OCR trước khi hỏi mô hình.
 
 \subsection{Lượng dữ liệu $\times$ OCR}
 
-Bảng~\ref{tab:res-data} so sánh lợi ích của OCR ở hai lượng dữ liệu, trên toàn
-bộ tập test. Lợi ích của OCR không giảm khi tăng dữ liệu ($+2{,}54$ lên $+3{,}09$
-EM); hiệu ứng tương tác dữ liệu $\times$ OCR bằng $+0{,}55$, CI95 [$-0{,}20$;
+Lợi ích của OCR không giảm khi tăng dữ liệu huấn luyện: trên toàn bộ tập test, mức tăng
+đi từ $+2{,}54$ lên $+3{,}09$ EM (Bảng~\ref{tab:res-data}); hiệu ứng tương tác dữ liệu $\times$ OCR bằng $+0{,}55$, CI95 [$-0{,}20$;
 $+1{,}29$], tức hai yếu tố cộng gộp.
 
 \begin{table}[htbp]
@@ -426,7 +423,8 @@ và B3-full; SH chỉ dùng cho prototype.
 
 Bảng~\ref{tab:res-qtype} chia EM trên toàn bộ test ViTextVQA theo 9 loại câu hỏi
 của bộ phân loại \texttt{qt-v1} (mục~\ref{sec:met-quality}). Ba loại đánh dấu
-$\dagger$ có độ chính xác nhãn dưới 80\% nên kém tin cậy.
+$\dagger$ có precision của nhãn dưới 80\% trên 150 câu gán nhãn tay, nên EM của
+chúng kém tin cậy hơn.
 
 \begin{table}[htbp]
 \caption{EM theo loại câu hỏi trên toàn bộ test ViTextVQA}
@@ -450,6 +448,9 @@ Khác$^\dagger$ & 2.404 & 21,5 & 46,1 & 49,6 & $+3{,}5$ \\
 Tất cả & 10.028 & 29,1 & 50,3 & 53,4 & $+3{,}1$ \\
 \bottomrule
 \end{tabular}
+
+\smallskip
+{\footnotesize $^\dagger$ Precision của nhãn \texttt{qt-v1} dưới 80\% trên 150 câu gán nhãn tay.\par}
 \end{table}
 
 OCR giúp nhiều nhất ở các loại phải chép đúng từng ký tự: số liên hệ (số điện
@@ -462,8 +463,8 @@ nhất là câu cần suy ra từ chữ thay vì chép lại chữ: sản phẩm
 \section{Chi phí tính toán}
 \label{sec:res-cost}
 
-Bảng~\ref{tab:res-cost} tổng hợp chi phí của các lần huấn luyện chính thức. Mỗi lần
-chạy dùng một GPU L4 24~GB và có VRAM đỉnh không quá 8,38~GB, tức chạy được trên Colab
+Mỗi lần huấn luyện chính thức chỉ cần một GPU L4 24~GB, với VRAM đỉnh không quá
+8,38~GB (Bảng~\ref{tab:res-cost}), tức chạy được trên Colab
 Pro, đúng ràng buộc hiệu quả của đề tài. Hai phép đo ngoài bảng này cần nhiều bộ nhớ
 hơn: lần tái lập mô hình gốc ở bf16 (10,9~GB khi suy luận, Bảng~\ref{tab:res-r0}) và
 thử nghiệm 1.280 token ảnh (10,84~GB khi huấn luyện, Bảng~\ref{tab:met-res}); mô hình

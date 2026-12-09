@@ -12,15 +12,14 @@
     \graphicspath{{Chapter7/Figs/Vector/}{Chapter7/Figs/}}
 \fi
 
-Chương~\ref{chap:results} cho biết các mô hình đạt bao nhiêu. Chương này trả lời
-vì sao, và lỗi còn lại nằm ở đâu. Mục~\ref{sec:dis-qlora} phân tích QLoRA sửa
-được loại lỗi nào. Mục~\ref{sec:dis-ocr} xem xét cơ chế của QLoRA nhận biết OCR,
-mục~\ref{sec:dis-remaining} và~\ref{sec:dis-audit} phân tích nguồn lỗi còn lại
-bằng phân tích tự động và rà soát thủ công, mục~\ref{sec:dis-vivqa} xem xét lỗi trên
-ViVQA. Mục~\ref{sec:dis-halluc} trả lời RQ4 về hallucination. Mục~\ref{sec:dis-v}
-đối chiếu với bốn vấn đề tiếng Việt V1--V4, mục~\ref{sec:dis-examples} nêu ví dụ
-định tính, mục~\ref{sec:dis-validity} bàn về giới hạn và tính hợp lệ, và
-mục~\ref{sec:dis-ethics} bàn về khía cạnh đạo đức.
+Chương~\ref{chap:results} cho biết các mô hình đạt bao nhiêu; chương này tìm hiểu vì sao, và
+lỗi còn lại đến từ đâu. Trước hết, chương xem QLoRA sửa được gì (Mục~\ref{sec:dis-qlora}) và
+QLoRA nhận biết OCR giúp ích theo cơ chế nào (Mục~\ref{sec:dis-ocr}), sau đó lần theo nguồn
+lỗi còn lại bằng phân tích tự động và rà soát thủ công (các mục~\ref{sec:dis-remaining}
+và~\ref{sec:dis-audit}), rồi xét riêng lỗi trên ViVQA (Mục~\ref{sec:dis-vivqa}).
+Mục~\ref{sec:dis-halluc} trả lời RQ4 về hallucination. Cuối chương, các phát hiện được đối
+chiếu với bốn vấn đề tiếng Việt V1--V4, kèm ví dụ định tính, phần bàn về giới hạn và tính
+hợp lệ, và khía cạnh đạo đức.
 
 Mọi số trong chương chỉ dùng để mô tả, không dùng để chọn mô hình. Định nghĩa
 kiểu lỗi và trạng thái OCR được ghi lại trước khi chạy phân tích
@@ -30,9 +29,9 @@ kiểu lỗi và trạng thái OCR được ghi lại trước khi chạy phân 
 \section{QLoRA sửa loại lỗi nào}
 \label{sec:dis-qlora}
 
-Bảng~\ref{tab:dis-buckets} phân loại các câu sai EM theo kiểu lỗi. Ở chế độ
-zero-shot, lỗi thừa chữ (gold nằm trong câu trả lời) chiếm 25,7\% số lỗi trên
-ViTextVQA và 21,3\% trên ViVQA. Sau QLoRA, tỉ lệ này giảm còn 13,6\% (B2) và 3,9\%
+Ở chế độ zero-shot, lỗi thừa chữ (gold nằm trong một câu trả lời dài hơn) chiếm 25,7\%
+số câu sai EM trên ViTextVQA và 21,3\% trên ViVQA (Bảng~\ref{tab:dis-buckets} phân
+loại toàn bộ lỗi theo kiểu). Sau QLoRA, tỉ lệ này giảm còn 13,6\% (B2) và 3,9\%
 (C3). Như vậy phần lớn mức tăng của QLoRA đến từ việc mô hình học đúng định dạng
 đáp án của bộ dữ liệu: ngắn, đúng cách viết. Kết luận này khớp với vấn đề V2 và
 với phân tích zero-shot ở mục~\ref{sec:res-repro}. Sau QLoRA, lỗi còn lại dịch về
@@ -134,7 +133,8 @@ hợp này bằng rà soát thủ công. Khi OCR có đáp án mà mô hình v�
 sai ranh giới cụm chữ: 383 trong 492 câu lấy thiếu hoặc thừa từ. Sai dấu từ OCR là
 thách thức riêng của tiếng Việt: 393 trong 450 lỗi sai dấu của B3-full nằm ở
 nhóm OCR không đưa nguyên văn đáp án. Theo loại câu hỏi, tỉ lệ lỗi do OCR cao nhất
-ở loại liên hệ (90,9\%) và nội dung chữ (87,6\%), thấp nhất ở loại số và thời gian
+ở loại liên hệ (90,9\%) và nội dung chữ$^\dagger$ (87,6\%; $^\dagger$ nhãn kém tin cậy,
+Bảng~\ref{tab:res-qtype}), thấp nhất ở loại số và thời gian
 (72,5\%).
 
 %********************************** Mục 7.4 ************************************

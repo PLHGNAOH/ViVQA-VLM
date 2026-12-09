@@ -15,13 +15,12 @@
 \nomenclature[z-OCR-VQA]{Scene-text VQA}{VQA mà câu trả lời phải đọc từ chữ xuất hiện trong ảnh}
 \nomenclature[z-Q-Former]{Q-Former}{Querying Transformer: bộ nối ảnh--ngôn ngữ của BLIP-2}
 
-Chương này tổng quan năm nhóm công trình mà khóa luận dựa vào: bài toán VQA và
-VQA đọc chữ trong ảnh (mục~\ref{sec:rel-vqa}), các vision-language model
-(mục~\ref{sec:rel-vlm}), các phương pháp parameter-efficient fine-tuning
-(mục~\ref{sec:rel-peft}), các nghiên cứu VQA tiếng Việt
-(mục~\ref{sec:rel-vivqa}) và cách đo hallucination (mục~\ref{sec:rel-halluc}).
-Mục~\ref{sec:rel-summary} tổng hợp các khoảng trống G1--G4 đã nêu ở
-Chương~\ref{chap:intro} và chỉ ra khóa luận giải quyết khoảng trống nào.
+Năm hướng nghiên cứu đi trước định hình khóa luận này: VQA và VQA đọc chữ trong ảnh, các
+vision-language model, các phương pháp parameter-efficient fine-tuning, VQA tiếng Việt và
+cách đo hallucination (các mục~\ref{sec:rel-vqa}--\ref{sec:rel-halluc}). Với mỗi hướng, nhóm
+tập trung vào những gì còn bỏ ngỏ đối với tiếng Việt. Mục~\ref{sec:rel-summary} gom các điểm
+này thành các khoảng trống G1--G4 của Chương~\ref{chap:intro} và chỉ ra khoảng trống nào
+được khóa luận giải quyết.
 
 %********************************** Mục 3.1 ************************************
 \section{Hỏi đáp trên ảnh và VQA đọc chữ trong ảnh}
@@ -70,8 +69,10 @@ Vision-language model (VLM) hiện nay có chung một khuôn: một bộ mã h�
 ảnh thành chuỗi vector, một bộ nối chuyển các vector đó sang không gian của mô
 hình ngôn ngữ, và một mô hình ngôn ngữ lớn (LLM) đọc chuỗi token ảnh cùng câu hỏi
 để sinh câu trả lời. Khác biệt giữa các VLM nằm ở bộ nối, ở cách xử lý độ phân
-giải ảnh và ở dữ liệu huấn luyện. Bảng~\ref{tab:rel-vlm} so sánh bốn VLM mà đề
-cương cho phép chọn làm baseline.
+giải ảnh và ở dữ liệu huấn luyện. Bảng~\ref{tab:rel-vlm} so sánh bốn VLM nêu
+trong đề cương. Ba mô hình trong số đó (BLIP-2, Florence-2 và Qwen2.5-VL) được phép
+chọn làm baseline duy nhất (Mục~\ref{sec:met-baseline}); LLaVA được đưa vào để tham
+chiếu kiến trúc.
 
 \paragraph{BLIP-2.} Li và cộng sự~\cite{li2023blip2} giữ nguyên (đóng băng) cả bộ mã hóa ảnh
 lẫn LLM và chỉ huấn luyện một mô-đun nhỏ ở giữa là Q-Former. Q-Former dùng một
@@ -243,7 +244,7 @@ ViTextBLIP-2~\cite{nguyen2024vitextvqa}, 2026 & SwinTextSpotter đọc chữ, Q-
 
 Các nghiên cứu trên đi theo một lộ trình rõ: từ đặc trưng rời rạc kết hợp
 attention (2021), sang bộ mã hóa đã tiền huấn luyện và mô-đun trộn đa phương thức
-(2022--2024), rồi tới mô hình sinh dựa trên BLIP-2 cho dữ liệu có chữ (2025). Có
+(2022--2024), rồi tới mô hình sinh dựa trên BLIP-2 cho dữ liệu có chữ (2026). Có
 hai vướng mắc lặp lại. Thứ nhất, phần lớn các công trình trên ViVQA coi VQA là
 phân loại trên tập đáp án cố định, nên không trả lời được những đáp án chưa thấy
 khi huấn luyện, điều bắt buộc với câu hỏi đọc chữ. Thứ hai, đọc chữ tiếng Việt có

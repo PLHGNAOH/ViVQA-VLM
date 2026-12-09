@@ -12,15 +12,13 @@
     \graphicspath{{Chapter6/Figs/Vector/}{Chapter6/Figs/}}
 \fi
 
-This chapter reports the results in the order of the research questions.
-Section~\ref{sec:res-repro} presents the baseline reproduction and the zero-shot results
-(RQ1). Section~\ref{sec:res-qlora} reports QLoRA (RQ2), and Section~\ref{sec:res-ocr}
-reports the proposed OCR-aware QLoRA (RQ3). Section~\ref{sec:res-ablation} presents the
-ablations, Section~\ref{sec:res-qtype} the results by question type,
-Section~\ref{sec:res-cost} the computational cost, and Section~\ref{sec:res-exif} a
-sensitivity analysis; the verification of the prototype is reported with the system in
-Chapter~\ref{chap:system}. Section~\ref{sec:res-hyp} summarises the verdict for each hypothesis. The
-hallucination results (RQ4) and the error analysis are in Chapter~\ref{chap:discussion}.
+The results follow the order of the research questions. We begin with the reproduced baseline
+and its zero-shot behaviour (RQ1, Section~\ref{sec:res-repro}), then measure what QLoRA adds
+(RQ2, Section~\ref{sec:res-qlora}) and what OCR-aware QLoRA adds on top of it (RQ3,
+Section~\ref{sec:res-ocr}). Ablations, a breakdown by question type, the computational cost and
+an EXIF sensitivity check come next, and Section~\ref{sec:res-hyp} gives the verdict on each
+hypothesis. Hallucination (RQ4) and the error analysis are left to
+Chapter~\ref{chap:discussion}; the prototype is verified in Chapter~\ref{chap:system}.
 
 Unless stated otherwise, all numbers are measured on the full test sets (ViVQA 3,001
 questions, ViTextVQA 10,028 questions), on one NVIDIA L4 GPU, in bf16, with the base
@@ -64,8 +62,8 @@ Table~\ref{tab:res-cost}.}
 
 \subsection{Zero-shot on Vietnamese data (B1)}
 
-Table~\ref{tab:res-b1} presents the zero-shot results. The base model reaches 22.09 EM on
-ViVQA and 29.12 on ViTextVQA. On ViTextVQA alone, B1 is already above the best previously
+Without any adaptation, the base model reaches 22.09 EM on ViVQA and 29.12 on
+ViTextVQA (Table~\ref{tab:res-b1}). On ViTextVQA alone, B1 is already above the best previously
 published result (ViTextBLIP-2, 25.48 EM~\cite{nguyen2024vitextvqa}), which shows that a
 modern base model already reads text better than earlier systems.
 
@@ -142,9 +140,9 @@ OCR-aware QLoRA, shared adapter for both datasets (SH) & 49.50 & 71.12 & 73.51 &
 \section{QLoRA}
 \label{sec:res-qlora}
 
-Table~\ref{tab:res-qlora} compares zero-shot with QLoRA. With only 0.196\% of the
-parameters trained, QLoRA increases EM by 21.1 points on ViTextVQA (29.12 to 50.26) and by
-51.7 points on ViVQA after one epoch (22.09 to 73.78). On ViTextVQA, 2,543 questions are
+Training only 0.196\% of the parameters, QLoRA raises EM by 21.1 points on ViTextVQA
+(29.12 to 50.26) and by 51.7 points on ViVQA after one epoch (22.09 to 73.78;
+Table~\ref{tab:res-qlora}). On ViTextVQA, 2,543 questions are
 answered correctly only by B2 against 423 only by B1; the McNemar test gives $p$ close to
 0 on both datasets.
 
@@ -190,7 +188,7 @@ therefore small, about 2 points.
 \section{OCR-aware QLoRA}
 \label{sec:res-ocr}
 
-Table~\ref{tab:res-ocr} gives the main result of the thesis on ViTextVQA. The proposed
+The main result of the thesis is in Table~\ref{tab:res-ocr}: on ViTextVQA, the proposed
 B3-full reaches 53.35 EM, 73.89 ANLS and 73.73 F1. Figure~\ref{fig:res-main} summarises
 the EM of the main models on both datasets.
 
@@ -259,9 +257,9 @@ unless stated otherwise.
 \subsection{Adding OCR only at inference}
 \label{sec:res-promptonly}
 
-Table~\ref{tab:res-promptonly} shows that adding the OCR line to the prompt of a model that
-was never trained with OCR brings no significant improvement, whether the model is
-zero-shot or already trained with QLoRA.
+Adding the OCR line to the prompt of a model that was never trained with OCR brings no
+significant improvement, whether the model is zero-shot or already trained with QLoRA
+(Table~\ref{tab:res-promptonly}).
 
 \begin{table}[htbp]
 \caption{Adding the OCR line only at inference (test2000)}
@@ -318,8 +316,8 @@ before querying the model.
 
 \subsection{Amount of data $\times$ OCR}
 
-Table~\ref{tab:res-data} compares the benefit of OCR at two amounts of data, on the full
-test set. The benefit of OCR does not shrink as the data grows ($+2.54$ to $+3.09$ EM); the
+The benefit of OCR does not shrink when the training data grows: on the full test set it
+goes from $+2.54$ to $+3.09$ EM (Table~\ref{tab:res-data}); the
 data $\times$ OCR interaction is $+0.55$, CI95 [$-0.20$; $+1.29$], i.e.\ the two factors
 are additive.
 
@@ -432,7 +430,8 @@ used only for the prototype.
 
 Table~\ref{tab:res-qtype} breaks down EM on the full ViTextVQA test set by the 9 question
 types of the \texttt{qt-v1} classifier (Section~\ref{sec:met-quality}). The three types
-marked $\dagger$ have a label accuracy below 80\% and are therefore less reliable.
+marked $\dagger$ have a label precision below 80\% on 150 hand-labelled questions, so their
+EM values are less reliable.
 
 \begin{table}[htbp]
 \caption{EM by question type on the full ViTextVQA test set}
@@ -456,6 +455,9 @@ Other$^\dagger$ & 2,404 & 21.5 & 46.1 & 49.6 & $+3.5$ \\
 All & 10,028 & 29.1 & 50.3 & 53.4 & $+3.1$ \\
 \bottomrule
 \end{tabular}
+
+\smallskip
+{\footnotesize $^\dagger$ Precision of the \texttt{qt-v1} label below 80\% on 150 hand-labelled questions.\par}
 \end{table}
 
 OCR helps most for the types that require copying every character exactly: contact numbers
@@ -468,8 +470,8 @@ copying it: product, service (44.1) and location (47.0).
 \section{Computational cost}
 \label{sec:res-cost}
 
-Table~\ref{tab:res-cost} summarises the cost of the official training runs. Each run uses one
-24~GB L4 GPU with a peak VRAM of at most 8.38~GB, so it can run on Colab Pro, in line with the
+Every official training run fits on one 24~GB L4 GPU with a peak VRAM of at most 8.38~GB
+(Table~\ref{tab:res-cost}), so it can run on Colab Pro, in line with the
 efficiency constraint of the project. Two measurements outside this table need more memory:
 the bf16 reproduction of the base model (10.9~GB at inference, Table~\ref{tab:res-r0}) and
 the 1,280-image-token test (10.84~GB in training, Table~\ref{tab:met-res}); neither is used

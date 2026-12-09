@@ -19,15 +19,12 @@
 \nomenclature[z-CI95]{CI95}{95\% confidence interval}
 \nomenclature[z-ECE]{ECE}{Expected Calibration Error: the gap between confidence and actual accuracy}
 
-This chapter describes how the thesis answers the four research questions of
-Chapter~\ref{chap:intro}. Section~\ref{sec:met-overview} summarises the pipeline and
-the list of runs. Section~\ref{sec:met-data} presents the two datasets, the splits and
-the preprocessing. Section~\ref{sec:met-baseline} describes the base model
-Qwen2.5-VL-3B-Instruct and its reproduction. Section~\ref{sec:met-qlora} presents the
-adaptation with QLoRA, and Section~\ref{sec:met-ocr} presents the proposed
-improvement, OCR-aware QLoRA. Section~\ref{sec:met-eval} gives the evaluation protocol, and
-Section~\ref{sec:met-setup} the experimental setup. The system that packages the method as a
-web prototype is described in Chapter~\ref{chap:system}.
+Chapter~\ref{chap:intro} posed four research questions; this chapter explains how we answer
+them. After an overview of the pipeline and the list of runs (Section~\ref{sec:met-overview}),
+we present the data and the base model, then the two adaptation steps that the results
+compare: plain QLoRA (Section~\ref{sec:met-qlora}) and the proposed OCR-aware QLoRA
+(Section~\ref{sec:met-ocr}). The evaluation protocol and the experimental setup close the
+chapter. Packaging the method as a web prototype is the subject of Chapter~\ref{chap:system}.
 
 %********************************** Section 4.1 ********************************
 \section{Pipeline overview}
@@ -630,7 +627,7 @@ ablations on test2000 are read with this limit in mind.
 \subsection{Pre-registered decision rules}
 
 Before each experiment, we commit the decision rule to the repository (a
-timestamped commit) and only then runs it. The rule states the dataset, the reference, the
+timestamped commit) and only then run it. The rule states the dataset, the reference, the
 metric, the threshold and how to conclude. For example, H1 is supported if QLoRA increases
 EM by at least 5 points with $p < 0.05$. The shared adapter is considered ``not worse'' if
 the lower bound of the CI95 of $\Delta$EM is above $-1.5$ on each dataset. A model ``does

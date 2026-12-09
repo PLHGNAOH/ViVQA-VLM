@@ -12,16 +12,14 @@
     \graphicspath{{Chapter7/Figs/Vector/}{Chapter7/Figs/}}
 \fi
 
-Chapter~\ref{chap:results} showed how well the models perform. This chapter asks why, and
-where the remaining errors lie. Section~\ref{sec:dis-qlora} analyses which types of errors
-QLoRA fixes. Section~\ref{sec:dis-ocr} examines the mechanism of OCR-aware QLoRA,
-Sections~\ref{sec:dis-remaining} and~\ref{sec:dis-audit} analyse the sources of the
-remaining errors with automatic analysis and a manual review, and
-Section~\ref{sec:dis-vivqa} looks at the errors on ViVQA. Section~\ref{sec:dis-halluc}
-answers RQ4 on hallucination. Section~\ref{sec:dis-v} relates the findings to the four
-Vietnamese problems V1--V4, Section~\ref{sec:dis-examples} gives qualitative examples,
-Section~\ref{sec:dis-validity} discusses limitations and validity, and
-Section~\ref{sec:dis-ethics} discusses ethical aspects.
+Chapter~\ref{chap:results} measured how well the models perform; this chapter asks why, and
+where the remaining errors come from. We look first at what QLoRA fixes
+(Section~\ref{sec:dis-qlora}) and how OCR-aware QLoRA helps (Section~\ref{sec:dis-ocr}), then
+trace the remaining errors with an automatic analysis and a manual review
+(Sections~\ref{sec:dis-remaining} and~\ref{sec:dis-audit}) and look separately at ViVQA
+(Section~\ref{sec:dis-vivqa}). Section~\ref{sec:dis-halluc} answers RQ4 on hallucination. The
+chapter ends by relating the findings to the Vietnamese problems V1--V4, with qualitative
+examples, a discussion of validity and the ethical aspects.
 
 All numbers in this chapter are descriptive only and are not used to select models. The
 definitions of the error types and OCR statuses were recorded before the analysis was run
@@ -31,9 +29,9 @@ definitions of the error types and OCR statuses were recorded before the analysi
 \section{Which errors QLoRA fixes}
 \label{sec:dis-qlora}
 
-Table~\ref{tab:dis-buckets} classifies the EM errors by error type. In the zero-shot
-setting, extra-word errors (the gold answer is contained in the answer) account for 25.7\%
-of the errors on ViTextVQA and 21.3\% on ViVQA. After QLoRA, this share falls to 13.6\%
+In the zero-shot setting, extra-word errors, where the gold answer is contained in a longer
+answer, account for 25.7\% of the EM errors on ViTextVQA and 21.3\% on ViVQA
+(Table~\ref{tab:dis-buckets} classifies all errors by type). After QLoRA, this share falls to 13.6\%
 (B2) and 3.9\% (C3). Most of QLoRA's gain therefore comes from the model learning the
 answer format of the dataset: short and written the right way. This agrees with problem
 V2 and with the zero-shot analysis in Section~\ref{sec:res-repro}. After QLoRA, the
@@ -137,7 +135,8 @@ the answer but the model is still wrong, the error is mainly a wrong phrase boun
 of 492 questions take too few or too many words. Wrong diacritics from OCR are a challenge
 specific to Vietnamese: 393 of B3-full's 450 tone-mark errors are in the group where the OCR
 does not bring the answer verbatim. By question type, the share of OCR-caused errors is
-highest for contact (90.9\%) and text content (87.6\%), and lowest for number and time
+highest for contact (90.9\%) and text content$^\dagger$ (87.6\%; $^\dagger$ less reliable label,
+Table~\ref{tab:res-qtype}), and lowest for number and time
 (72.5\%).
 
 %********************************** Section 7.4 ********************************

@@ -44,7 +44,7 @@ Accelerate 1.15.0, qwen-vl-utils 0.0.14 and Gradio 6.31.0. Two notes on installa
   and break \texttt{import torch}. The notebooks include a four-step procedure: record PyTorch's
   \texttt{nvidia-*} packages, install Paddle, reinstall PyTorch's NCCL, and then check both in
   separate processes.
-  \item \textbf{VietOCR} is installed with \texttt{pip install --no-deps vietocr==0.3.13},
+  \item \textbf{VietOCR} is installed with \texttt{pip install -{}-no-deps vietocr==0.3.13},
   because the PyPI release pins an old Pillow version.
 \end{itemize}
 
@@ -74,7 +74,7 @@ The rebuilt data files must match the \texttt{data\_file\_sha256} hash recorded 
 Table~\ref{tab:repro-models} lists the official models, the notebooks that reproduce them and
 the adapter hashes (first 12 characters of the SHA-256 of the weight file). The original table
 is generated automatically from the \path{experiments/} directory with
-\texttt{python -m src.eval.repro\_manifest --build}, not typed by hand.
+\texttt{python -m src.eval.repro\_manifest -{}-build}, not typed by hand.
 
 \begin{table}[htbp]
 \caption{Official models and reproduction notebooks}
@@ -114,8 +114,8 @@ python -m src.eval.run_baseline --dataset vitextvqa_official \
 \end{verbatim}
 \end{small}
 
-Removing the OCR arguments (\texttt{--mode ocr} and \texttt{--ocr\_*}) gives B2 or C3; removing
-\texttt{--adapter} gives B1. The shared configuration (bf16, 4-bit NF4, at most 401,408 pixels,
+Removing the OCR arguments (\texttt{-{}-mode ocr} and \texttt{-{}-ocr\_*}) gives B2 or C3; removing
+\texttt{-{}-adapter} gives B1. The shared configuration (bf16, 4-bit NF4, at most 401,408 pixels,
 greedy decoding, at most 32 generated tokens, seed 42, LoRA $r = 16$ on q, k, v, o) is in
 \path{configs/qwen_lora.yaml}. The file \path{run_signature.json} prevents resuming an
 unfinished run with a different configuration.
@@ -139,8 +139,8 @@ python -m src.prototype.infer --official sh \
 \end{verbatim}
 \end{small}
 
-The argument \texttt{--official sh} picks the SH adapter and checks its hash automatically;
-adding \texttt{--mock} allows a test without a GPU.
+The argument \texttt{-{}-official sh} picks the SH adapter and checks its hash automatically;
+adding \texttt{-{}-mock} allows a test without a GPU.
 
 \section{Determinism and known limitations}
 

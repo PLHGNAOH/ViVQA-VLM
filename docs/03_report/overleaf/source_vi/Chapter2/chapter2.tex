@@ -12,15 +12,13 @@
     \graphicspath{{Chapter2/Figs/Vector/}{Chapter2/Figs/}}
 \fi
 
-Chương này mô tả cách nhóm tổ chức 15 tuần thực hiện đề tài, theo cấu trúc phần kế
-hoạch quản lý dự án trong hướng dẫn khóa luận AIP491. Mục~\ref{sec:intro-team} trình
-bày nhóm và cách giao tiếp. Mục~\ref{sec:intro-pm} trình bày cách tiếp cận quản lý dự
-án: các giai đoạn, phân rã công việc và lịch, cùng cách quản lý rủi ro, chất lượng,
-ngân sách tính toán, thay đổi và việc đóng dự án. Các mục~\ref{sec:pm-training}
-đến~\ref{sec:pm-config} trình bày kế hoạch đào tạo, sản phẩm bàn giao và quản lý cấu
-hình. Đề tài là một nghiên cứu nên kế hoạch xoay quanh thí nghiệm: mỗi kết luận ở
-Chương~\ref{chap:results} phải truy ngược được về một lần chạy có log, seed và cấu hình
-cố định.
+Vì đây là một đề tài nghiên cứu, phần lớn việc lập kế hoạch xoay quanh thí nghiệm: mỗi kết
+luận ở Chương~\ref{chap:results} phải truy ngược được về một lần chạy có log, seed và cấu
+hình cố định. Theo cấu trúc kế hoạch quản lý dự án trong hướng dẫn AIP491, chương này giới
+thiệu nhóm và cách giao tiếp (Mục~\ref{sec:intro-team}), mô tả cách 15 tuần được lập kế
+hoạch và kiểm soát, từ giai đoạn và lịch đến rủi ro, chất lượng, ngân sách tính toán, thay
+đổi và đóng dự án (Mục~\ref{sec:intro-pm}), rồi kết thúc bằng kế hoạch đào tạo, sản phẩm
+bàn giao và quản lý cấu hình.
 
 %********************************** Mục 2.1 ************************************
 \section{Làm việc nhóm}
@@ -174,7 +172,7 @@ mục~\ref{sec:pm-process} trình bày cách các tuần này khớp với lịc
   khoa.
 \end{itemize}
 
-Đến hết W14, thư mục \path{experiments/} có 141 lần chạy, lần nào cũng có log.
+Đến thời điểm nộp, thư mục \path{experiments/} có 142 lần chạy, lần nào cũng có log.
 Sáu mô hình chính thức được liệt kê trong \path{configs/official_models.json},
 file này sinh tự động từ log; bốn adapter lưu trên Google Drive đều khớp mã băm
 SHA-256 đã ghi.
@@ -274,7 +272,7 @@ và cách nhóm xử lý.
 \label{tab:pm-risks}
 \centering
 \small
-\begin{tabular}{p{0.24\textwidth}p{0.08\textwidth}p{0.10\textwidth}p{0.46\textwidth}}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.24\textwidth}>{\raggedright\arraybackslash}p{0.08\textwidth}>{\raggedright\arraybackslash}p{0.10\textwidth}>{\raggedright\arraybackslash}p{0.46\textwidth}}
 \toprule
 \textbf{Rủi ro} & \textbf{Tuần} & \textbf{Mức} & \textbf{Cách xử lý} \\
 \midrule

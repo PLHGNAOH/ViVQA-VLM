@@ -27,16 +27,13 @@
 \nomenclature[z-POPE]{POPE}{Polling-based Object Probing Evaluation: measures hallucination with yes/no questions}
 \nomenclature[z-SOTA]{SOTA}{State of the art: the best published result}
 
-This chapter introduces the thesis, moving from the problem to the proposed solution.
-Section~\ref{sec:intro-overview} gives the general information and an overall
-picture of the system. Section~\ref{sec:intro-background} presents the background:
-visual question answering, the need to read Vietnamese text in images, the
-difficulties specific to Vietnamese and the resource constraints.
-Section~\ref{sec:intro-problem} states the problem and splits it into
-sub-problems. Sections~\ref{sec:intro-gaps} to~\ref{sec:intro-significance} present
-the research gaps, objectives, research questions, hypotheses, contributions and
-significance of the work. Section~\ref{sec:intro-scope} defines the scope and
-limitations. Section~\ref{sec:intro-outline} outlines the thesis and shows how its chapters correspond to the reports of the AIP491 capstone guide.
+This chapter sets out the problem and why it matters. We first describe the project and the
+system it produces (Section~\ref{sec:intro-overview}), then explain why reading Vietnamese
+text in images is hard for current models, especially on a small compute budget
+(Section~\ref{sec:intro-background}). The rest of the chapter states the problem, the
+research gaps, the objectives, and the research questions and hypotheses that later chapters
+test, together with the scope of our claims; Section~\ref{sec:intro-outline} maps the
+chapters to the reports of the AIP491 guide.
 
 %********************************** Section 1.1 ********************************
 \section{Overview}
@@ -53,7 +50,7 @@ limitations. Section~\ref{sec:intro-outline} outlines the thesis and shows how i
   \item \textbf{Project code:} FA26AI29. \textbf{Team code:} GFA26AI35.
   \item \textbf{Course:} AIP491, graduation thesis in Artificial Intelligence, FPT
   University.
-  \item \textbf{Duration:} 15 weeks, from 7 September 2026 to December 2026.
+  \item \textbf{Duration:} 15 weeks, from 7 September 2026 to the defence on 19 December 2026.
   \item \textbf{Members:}
   \begin{itemize}
     \item Pham Le Huy Hoang (SE182670), team leader, in charge of PEFT / Training;
@@ -656,8 +653,9 @@ The following are outside the scope of the thesis:
 
 \paragraph{Assumptions.} We make three assumptions. First, the official splits of the two
 datasets represent the actual question distribution of each dataset. Second, the gold
-answers are correct for most questions; the share of wrong gold answers is measured and
-reported separately in Chapter~\ref{chap:results}. Third, the L4 GPU on Colab gives
+answers are correct for most questions; the share of wrong gold answers is measured in
+Section~\ref{sec:met-quality} and analysed again in the manual error review of
+Section~\ref{sec:dis-audit}. Third, the L4 GPU on Colab gives
 stable results across sessions when the seed and the configuration are fixed.
 
 %********************************** Section 1.10 *******************************

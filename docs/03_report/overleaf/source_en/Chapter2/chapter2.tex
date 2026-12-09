@@ -12,16 +12,13 @@
     \graphicspath{{Chapter2/Figs/Vector/}{Chapter2/Figs/}}
 \fi
 
-This chapter describes how the team organised the 15 weeks of the project, following the
-structure of the project management plan in the AIP491 capstone guide.
-Section~\ref{sec:intro-team} presents the team and how it communicates.
-Section~\ref{sec:intro-pm} presents the project management approach: the phases, the work
-breakdown and the schedule, and how risks, quality, the compute budget, changes and the
-closure of the project were managed. Sections~\ref{sec:pm-training} to~\ref{sec:pm-config}
-cover the training plan, the deliverables and configuration management. The project is
-research, so the plan revolves around experiments: every conclusion in
-Chapter~\ref{chap:results} must be traceable to a run with a log, a seed and a fixed
-configuration.
+Because this is a research project, most of its planning concerns experiments: every
+conclusion in Chapter~\ref{chap:results} must be traceable to a run with a log, a seed and a
+fixed configuration. Following the project management plan of the AIP491 guide, we introduce
+the team and its communication (Section~\ref{sec:intro-team}), describe how the 15 weeks were
+planned and controlled, from phases and schedule to risks, quality, compute, changes and
+closure (Section~\ref{sec:intro-pm}), and finish with the training plan, the deliverables and
+configuration management.
 
 %********************************** Section 2.1 ********************************
 \section{Team work}
@@ -182,7 +179,7 @@ Section~\ref{sec:pm-process} shows how these weeks map onto the actual calendar.
   department committee.
 \end{itemize}
 
-By the end of W14, the \path{experiments/} directory holds 141 runs, each with a log. The six
+At submission time, the \path{experiments/} directory holds 142 runs, each with a log. The six
 official models are listed in \path{configs/official_models.json}, a file generated
 automatically from the logs; the four adapters stored on Google Drive all match the recorded
 SHA-256 hashes.
@@ -282,7 +279,7 @@ them.
 \label{tab:pm-risks}
 \centering
 \small
-\begin{tabular}{p{0.24\textwidth}p{0.08\textwidth}p{0.10\textwidth}p{0.46\textwidth}}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.24\textwidth}>{\raggedright\arraybackslash}p{0.08\textwidth}>{\raggedright\arraybackslash}p{0.10\textwidth}>{\raggedright\arraybackslash}p{0.46\textwidth}}
 \toprule
 \textbf{Risk} & \textbf{Week} & \textbf{Level} & \textbf{Handling} \\
 \midrule
